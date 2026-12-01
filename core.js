@@ -1,0 +1,316 @@
+/* Logika obliczeń – bez dostępu do strony (testowalna) */
+(function (root) {
+  const pad = n => String(n).padStart(2, '0');
+  const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  const parseYmd = s => { const [y, m, d] = String(s).split('-').map(Number); return new Date(y, m - 1, d); };
+  const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+
+  function easter(y) {
+    const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4,
+      f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30,
+      i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451),
+      month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
+    return new Date(y, month - 1, day);
+  }
+
+  const hCache = {};
+  function holidays(y) {
+    if (hCache[y]) return hCache[y];
+    const e = easter(y), h = {};
+    const fix = (m, d, n) => { h[y + '-' + pad(m) + '-' + pad(d)] = n; };
+    fix(1, 1, 'Nowy Rok'); fix(1, 6, 'Trzech Króli');
+    h[ymd(e)] = 'Wielkanoc'; h[ymd(addDays(e, 1))] = 'Poniedziałek Wielkanocny';
+    fix(5, 1, 'Święto Pracy'); fix(5, 3, 'Święto Konstytucji 3 Maja');
+    h[ymd(addDays(e, 49))] = 'Zielone Świątki'; h[ymd(addDays(e, 60))] = 'Boże Ciało';
+    fix(8, 15, 'Wniebowzięcie NMP'); fix(11, 1, 'Wszystkich Świętych'); fix(11, 11, 'Święto Niepodległości');
+    if (y >= 2025) fix(12, 24, 'Wigilia');
+    fix(12, 25, 'Boże Narodzenie'); fix(12, 26, 'Drugi dzień Świąt');
+    return (hCache[y] = h);
+  }
+  const holidayName = s => holidays(Number(String(s).slice(0, 4)))[s] || '';
+  const isWorkday = d => { const w = d.getDay(); return w !== 0 && w !== 6 && !holidayName(ymd(d)); };
+
+  function workdaysBetween(from, to) {
+    let n = 0;
+    for (let d = parseYmd(from), e = parseYmd(to); d <= e; d = addDays(d, 1)) if (isWorkday(d)) n++;
+    return n;
+  }
+
+  /* Wymiar czasu pracy w miesiącu (art. 130 KP): 8h × dni robocze, minus 8h za każde święto w sobotę */
+  function monthNorm(y, m) {
+    let days = 0, satHol = 0;
+    const last = new Date(y, m, 0).getDate();
+    for (let i = 1; i <= last; i++) {
+      const d = new Date(y, m - 1, i);
+      if (isWorkday(d)) days++;
+      if (d.getDay() === 6 && holidayName(ymd(d))) satHol++;
+    }
+    return { days: days - satHol, hours: (days - satHol) * 8 };
+  }
+
+  /* Pary wejście–wyjście dla jednego pracownika */
+  const roundTs = (ts, r) => r ? Math.round(ts / (r * 60000)) * r * 60000 : ts;
+  function sessions(punches, now, round) {
+    const ps = punches.slice().sort((a, b) => a.ts - b.ts);
+    const out = [];
+    let open = null;
+    for (const p of ps) {
+      if (p.type === 'in') {
+        if (open) out.push({ in: open, out: null, missing: 'out' });
+        open = p;
+      } else {
+        if (open) { out.push({ in: open, out: p }); open = null; }
+        else out.push({ in: null, out: p, missing: 'in' });
+      }
+    }
+    if (open) {
+      const active = now && now - open.ts < 18 * 3600e3;
+      out.push({ in: open, out: null, missing: active ? null : 'out', active });
+    }
+    for (const s of out) {
+      s.day = ymd(new Date((s.in || s.out).ts));
+      s.inT = s.in ? roundTs(s.in.ts, round) : null;
+      s.outT = s.out ? roundTs(s.out.ts, round) : null;
+      s.hours = s.in && s.out ? Math.max(0, s.outT - s.inT) / 3600e3 : 0;
+      s.site = (s.in && s.in.site) || (s.out && s.out.site) || '';
+    }
+    return out;
+  }
+
+  function nightHours(a, b, nStart, nEnd) {
+    if (!(b > a)) return 0;
+    let tot = 0;
+    const d0 = new Date(a);
+    for (let d = addDays(new Date(d0.getFullYear(), d0.getMonth(), d0.getDate()), -1); d.getTime() < b; d = addDays(d, 1)) {
+      const s = new Date(d.getFullYear(), d.getMonth(), d.getDate(), nStart).getTime();
+      const e = new Date(d.getFullYear(), d.getMonth(), d.getDate() + (nEnd <= nStart ? 1 : 0), nEnd).getTime();
+      tot += Math.max(0, Math.min(b, e) - Math.max(a, s));
+    }
+    return tot / 3600e3;
+  }
+
+  const LEAVE = {
+    wyp: { n: 'Urlop wypoczynkowy', c: 'UW' },
+    naz: { n: 'Urlop na żądanie', c: 'UŻ' },
+    l4: { n: 'Zwolnienie lekarskie (L4)', c: 'CH' },
+    opk: { n: 'Opieka nad dzieckiem (art. 188)', c: 'OP' },
+    oko: { n: 'Urlop okolicznościowy', c: 'UO' },
+    bezp: { n: 'Urlop bezpłatny', c: 'UB' },
+    inne: { n: 'Inna nieobecność', c: 'IN' }
+  };
+
+  const approved = l => !l.status;
+  function leaveOn(leaves, emp, day) {
+    return leaves.find(l => approved(l) && l.emp === emp && l.from <= day && l.to >= day) || null;
+  }
+
+  /* Miesięczna ewidencja jednego pracownika */
+  function monthReport(emp, y, m, punches, leaves, sitesById, now, round, daily) {
+    const ss = sessions(punches.filter(p => p.emp === emp), now, round);
+    const last = new Date(y, m, 0).getDate();
+    const rows = [];
+    const sum = { worked: 0, over: 0, night: 0, holi: 0, wyp: 0, naz: 0, l4: 0, other: 0, missing: 0, days: 0 };
+    for (let i = 1; i <= last; i++) {
+      const d = new Date(y, m - 1, i), key = ymd(d);
+      const hol = holidayName(key), dow = d.getDay();
+      const daySs = ss.filter(s => s.day === key);
+      let hours = 0, night = 0, first = null, lastOut = null, missing = false;
+      const sites = [];
+      for (const s of daySs) {
+        hours += s.hours;
+        if (s.in && s.out) night += nightHours(s.inT, s.outT, 22, 6);
+        if (s.in && (first === null || s.inT < first)) first = s.inT;
+        if (s.out && (lastOut === null || s.outT > lastOut)) lastOut = s.outT;
+        if (s.missing) missing = true;
+        const nm = s.site ? ((sitesById[s.site] && sitesById[s.site].name) || '?') : '';
+        if (nm && !sites.includes(nm)) sites.push(nm);
+      }
+      if (daily && daySs.length) {
+        // tryb dniówek: każdy dzień obecności = 8 h w stałych godzinach
+        const [sh, sm] = String(daily).split(':').map(Number);
+        first = new Date(y, m - 1, i, sh || 0, sm || 0).getTime();
+        lastOut = first + 8 * 3600e3;
+        hours = 8; night = nightHours(first, lastOut, 22, 6);
+      }
+      const lv = leaveOn(leaves, emp, key);
+      const free = dow === 0 || dow === 6 || !!hol;
+      const over = daily ? 0 : Math.max(0, hours - 8);
+      sum.worked += hours; sum.over += over; sum.night += night;
+      if (dow === 0 || hol) sum.holi += hours;
+      if (hours > 0) sum.days++;
+      if (missing) sum.missing++;
+      if (lv) {
+        if (lv.type === 'l4') sum.l4++;
+        else if (!free) { if (lv.type === 'wyp') sum.wyp++; else if (lv.type === 'naz') sum.naz++; else sum.other++; }
+      }
+      rows.push({ key, d: i, dow, hol, free, first, last: lastOut, hours, over, night, sites, leave: lv, missing });
+    }
+    return { rows, sum, norm: monthNorm(y, m) };
+  }
+
+  /* Raport budów za okres */
+  function siteReport(punches, emps, from, to, now, round) {
+    const res = {};
+    const empById = {};
+    emps.forEach(e => { empById[e.id] = e; });
+    const byEmp = {};
+    punches.forEach(p => { (byEmp[p.emp] = byEmp[p.emp] || []).push(p); });
+    for (const emp in byEmp) {
+      for (const s of sessions(byEmp[emp], now, round)) {
+        if (s.day < from || s.day > to || !s.hours) continue;
+        const k = s.site || '';
+        const r = res[k] = res[k] || { site: k, hours: 0, cost: 0, people: {}, mandays: {} };
+        r.hours += s.hours;
+        const rate = Number(empById[emp] && empById[emp].rate) || 0;
+        r.cost += s.hours * rate;
+        r.people[emp] = (r.people[emp] || 0) + s.hours;
+        r.mandays[emp + '|' + s.day] = 1;
+      }
+    }
+    return Object.values(res).map(r => Object.assign(r, { nPeople: Object.keys(r.people).length, nMandays: Object.keys(r.mandays).length }))
+      .sort((a, b) => b.hours - a.hours);
+  }
+
+  function distM(a, b, c, d) {
+    const R = 6371000, t = Math.PI / 180;
+    const x = Math.sin((c - a) * t / 2) ** 2 + Math.cos(a * t) * Math.cos(c * t) * Math.sin((d - b) * t / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(x));
+  }
+  function matchSite(lat, lng, acc, sites) {
+    let best = null;
+    for (const s of sites) {
+      if (Number(s.active) === 0 || s.lat === '' || s.lng === '' || s.lat == null) continue;
+      const dist = distM(lat, lng, Number(s.lat), Number(s.lng));
+      const lim = (Number(s.radius) || 200) + Math.min(Number(acc) || 0, 300);
+      if (dist <= lim && (!best || dist < best.dist)) best = { site: s, dist };
+    }
+    return best;
+  }
+
+  const parsePoly = v => { try { const a = typeof v === 'string' ? JSON.parse(v || '[]') : (v || []); return Array.isArray(a) && a.length >= 3 ? a.map(x => [Number(x[0]), Number(x[1])]) : null; } catch (e) { return null; } };
+  // rzut lokalny w metrach wokół punktu odniesienia
+  const proj = (lat0, lat, lng) => [(lng) * 111320 * Math.cos(lat0 * Math.PI / 180), lat * 110540];
+  function polyDist(lat, lng, poly) {
+    const P = proj(lat, lat, lng), V = poly.map(v => proj(lat, v[0], v[1]));
+    let inside = false, best = Infinity;
+    for (let i = 0, j = V.length - 1; i < V.length; j = i++) {
+      const [xi, yi] = V[i], [xj, yj] = V[j];
+      if (((yi > P[1]) !== (yj > P[1])) && (P[0] < (xj - xi) * (P[1] - yi) / (yj - yi) + xi)) inside = !inside;
+      const dx = xj - xi, dy = yj - yi, L2 = dx * dx + dy * dy;
+      let t = L2 ? ((P[0] - xi) * dx + (P[1] - yi) * dy) / L2 : 0; t = Math.max(0, Math.min(1, t));
+      best = Math.min(best, Math.hypot(P[0] - (xi + t * dx), P[1] - (yi + t * dy)));
+    }
+    return inside ? 0 : best;
+  }
+  /* odległość od granicy budowy (0 = w środku) */
+  function siteDist(lat, lng, s) {
+    const poly = parsePoly(s.poly);
+    if (poly) return polyDist(lat, lng, poly);
+    if (s.lat === '' || s.lat == null) return null;
+    return Math.max(0, distM(lat, lng, Number(s.lat), Number(s.lng)) - (Number(s.radius) || 200));
+  }
+  /* budowy pasujące do pozycji: w środku albo w zasięgu błędu GPS (maks. 40 m) */
+  function matchSites(lat, lng, acc, sites) {
+    const tol = Math.min(Number(acc) || 0, 40);
+    return sites.filter(s => Number(s.active) !== 0).map(s => ({ site: s, dist: siteDist(lat, lng, s) }))
+      .filter(x => x.dist !== null && x.dist <= tol).sort((a, b) => a.dist - b.dist);
+  }
+  /* wstawia nowy wierzchołek tam, gdzie najmniej wydłuża obwód (bez przecinania się boków) */
+  function insertVertex(poly, pt) {
+    if (poly.length < 3) return poly.concat([pt]);
+    const lat0 = pt[0], q = v => proj(lat0, v[0], v[1]), P = q(pt);
+    let bi = 0, bc = Infinity;
+    for (let i = 0; i < poly.length; i++) {
+      const A = q(poly[i]), B = q(poly[(i + 1) % poly.length]);
+      const c = Math.hypot(A[0] - P[0], A[1] - P[1]) + Math.hypot(B[0] - P[0], B[1] - P[1]) - Math.hypot(A[0] - B[0], A[1] - B[1]);
+      if (c < bc) { bc = c; bi = i; }
+    }
+    const r = poly.slice(); r.splice(bi + 1, 0, pt); return r;
+  }
+  const centroid = poly => [poly.reduce((a, v) => a + v[0], 0) / poly.length, poly.reduce((a, v) => a + v[1], 0) / poly.length];
+
+  /* ======== URLOPY: limity, umowy, zaległy urlop ======== */
+  const jp = v => { if (v && typeof v === 'object') return v; try { return JSON.parse(v || '{}') || {}; } catch (e) { return {}; } };
+  function workdaysInYear(from, to, Y) {
+    const a = from > Y + '-01-01' ? from : Y + '-01-01', b = to < Y + '-12-31' ? to : Y + '-12-31';
+    return a <= b ? workdaysBetween(a, b) : 0;
+  }
+  // liczba miesięcy kalendarzowych roku Y objętych umową (niepełny miesiąc = pełny, art. 155¹ §2 KP)
+  function monthsCovered(emp, Y) {
+    const s = emp.cStart ? String(emp.cStart) : '', e = emp.contract === 'okr' && emp.cEnd ? String(emp.cEnd) : '';
+    let n = 0;
+    for (let m = 1; m <= 12; m++) {
+      const first = Y + '-' + pad(m) + '-01', last = ymd(new Date(Y, m, 0));
+      if ((!s || s <= last) && (!e || e >= first)) n++;
+    }
+    return n;
+  }
+  function limitsFor(emp, Y) {
+    const L = jp(emp.limits);
+    if (L[Y]) return L[Y];
+    const prev = Object.keys(L).filter(k => +k < +Y).sort().pop();
+    return Object.assign({}, prev ? L[prev] : { wyp: Number(emp.leaveDays) || 26 }, { ok: 0, carry: 0, inherited: 1 });
+  }
+  const yearConfirmed = (emp, Y) => !!(jp(emp.limits)[Y] && jp(emp.limits)[Y].ok);
+  function entitlement(emp, Y) {
+    const base = Number(limitsFor(emp, Y).wyp) || 0, months = monthsCovered(emp, Y);
+    return { base, months, days: months >= 12 ? base : Math.ceil(base * months / 12) };
+  }
+  // rozliczenie urlopu wypoczynkowego rok po roku: najpierw zaległy, potem bieżący
+  function leaveLedger(emp, leaves, toYear) {
+    leaves = leaves.filter(approved);
+    const mine = leaves.filter(l => l.emp === emp.id && (l.type === 'wyp' || l.type === 'naz'));
+    const L = jp(emp.limits);
+    const yrs = Object.keys(L).map(Number).concat(mine.map(l => +String(l.from).slice(0, 4)));
+    if (emp.cStart) yrs.push(+String(emp.cStart).slice(0, 4));
+    let y0 = yrs.length ? Math.min.apply(null, yrs) : toYear;
+    if (y0 > toYear) y0 = toYear;
+    const out = {};
+    let carry = Number((L[y0] && L[y0].carry) || 0);
+    for (let Y = y0; Y <= toYear; Y++) {
+      const E = entitlement(emp, Y).days;
+      const used = mine.reduce((a, l) => a + workdaysInYear(String(l.from), String(l.to), Y), 0);
+      const naz = leaves.filter(l => l.emp === emp.id && l.type === 'naz').reduce((a, l) => a + workdaysInYear(String(l.from), String(l.to), Y), 0);
+      const fromOld = Math.max(0, Math.min(carry, used)), fromCur = used - fromOld;
+      const leftOld = carry - fromOld, leftCur = E - fromCur;
+      out[Y] = { year: Y, entitled: E, carryIn: carry, used, naz, fromOld, fromCur, leftOld, leftCur, left: leftOld + leftCur };
+      carry = leftOld + leftCur;
+    }
+    return out;
+  }
+  // skąd zostaną odliczone dni nowego urlopu (z jakiej puli rocznej)
+  function allocate(emp, leaves, l) {
+    const others = leaves.filter(x => x.id !== l.id);
+    const y1 = +String(l.from).slice(0, 4), y2 = +String(l.to).slice(0, 4);
+    const before = leaveLedger(emp, others, y2), after = leaveLedger(emp, others.concat([Object.assign({}, l, { status: '' })]), y2);
+    const res = [];
+    for (let Y = y1; Y <= y2; Y++) {
+      const a = after[Y], b = before[Y];
+      if (!a) continue;
+      const dOld = a.fromOld - (b ? b.fromOld : 0), dCur = a.fromCur - (b ? b.fromCur : 0);
+      if (dOld) res.push({ pool: 'zaległy (sprzed ' + Y + ')', days: dOld });
+      if (dCur) res.push({ pool: 'pula ' + Y, days: dCur });
+      res.left = a.left; res.year = Y;
+    }
+    return res;
+  }
+  // podział na wykorzystane (do dziś) i zaplanowane (od jutra) – dni robocze w roku Y
+  function usedSplit(emp, leaves, Y, today) {
+    let done = 0, plan = 0;
+    leaves.filter(l => approved(l) && l.emp === emp.id && (l.type === 'wyp' || l.type === 'naz')).forEach(l => {
+      const f = String(l.from), t = String(l.to);
+      if (t <= today) done += workdaysInYear(f, t, Y);
+      else if (f > today) plan += workdaysInYear(f, t, Y);
+      else { done += workdaysInYear(f, today, Y); plan += workdaysInYear(ymd(addDays(parseYmd(today), 1)), t, Y); }
+    });
+    return { done, plan };
+  }
+  function typeUsed(emp, leaves, type, Y) {
+    return leaves.filter(l => approved(l) && l.emp === emp.id && l.type === type).reduce((a, l) => a + (type === 'l4' ? 0 : workdaysInYear(String(l.from), String(l.to), Y)), 0);
+  }
+
+  const fmtH = h => { const t = Math.round(h * 60); return Math.floor(t / 60) + ':' + pad(t % 60); };
+
+  root.Core = { roundTs, pad, ymd, parseYmd, addDays, easter, holidays, holidayName, isWorkday, workdaysBetween, monthNorm,
+    sessions, nightHours, LEAVE, leaveOn, monthReport, siteReport, distM, matchSite, fmtH, parsePoly, polyDist, siteDist, matchSites, insertVertex, centroid, jp, workdaysInYear, monthsCovered, limitsFor, yearConfirmed, entitlement, leaveLedger, allocate, typeUsed, usedSplit, approved };
+})(typeof window !== 'undefined' ? window : globalThis);
