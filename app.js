@@ -540,7 +540,7 @@ function exportCsv(emps) {
   document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   toast('Pobrano plik ewidencja-' + selMonth + '.csv – otwiera się w Excelu');
 }
-function printHtml(h) { $('print').innerHTML = h; setTimeout(() => window.print(), 100); }
+function printHtml(h) { $('print').innerHTML = h.replace(/<div class="pg">/g, '<div class="pg"><img class="logo" src="logo.png" alt="" onerror="this.remove()">'); setTimeout(() => window.print(), 100); }
 
 /* ---- Budowy ---- */
 function rBud() {
@@ -1138,7 +1138,7 @@ async function eapi(body) {
   if (!j.ok) { const e = new Error(j.error || 'Błąd'); e.locked = j.locked; throw e; }
   return j;
 }
-function ePage(html) { $('emp').innerHTML = `<h1 style="font-size:22px;margin:4px 0 14px">Urlopy – Ele-and</h1>` + html; }
+function ePage(html) { $('emp').innerHTML = `<div style="display:flex;gap:10px;align-items:center;margin:4px 0 14px"><img class="logo" src="logo.png" alt="" onerror="this.remove()"><h1 style="font-size:22px;margin:0">Urlopy – Ele-and</h1></div>` + html; }
 async function portalStart() {
   show('emp');
   const saved = store.get('emp_login', null);

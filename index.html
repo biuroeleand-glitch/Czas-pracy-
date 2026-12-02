@@ -91,6 +91,9 @@ tr.free td{background:var(--soft)}tr.hol td{background:var(--rs)}
 
 .drow{display:grid;grid-template-columns:minmax(0,1fr) 160px 48px;gap:6px;margin-bottom:8px}
 @media(max-width:520px){.drow{grid-template-columns:minmax(0,1fr) 48px}.drow .dn{grid-column:1/-1}}
+.logo{height:34px;width:auto;max-width:170px;object-fit:contain}
+#print .logo{height:40px;margin-bottom:6px}
+@media(max-width:430px){.logo{height:28px;max-width:118px}.tbar .pill{font-size:12px;padding:3px 8px}}
 #setup{max-width:560px;margin:0 auto;padding:24px 16px}
 #print{display:none}
 @media(max-width:600px){table{font-size:13px}.cal .d{min-height:58px;padding:3px}.cal .d .hn{display:none}.cal .d .lv{font-size:10px}}
@@ -118,7 +121,7 @@ tr.free td{background:var(--soft)}tr.hol td{background:var(--rs)}
 <!-- TERMINAL -->
 <section id="term" class="hide">
   <div class="tbar">
-    <span class="pill" id="stNet">…</span>
+    <img class="logo" src="logo.png" alt="" onerror="this.remove()"><span class="pill" id="stNet">…</span>
     <span class="pill" id="stQ">0 do wysłania</span>
     <span class="pill" id="stNfc">Czytnik wył.</span>
     <span class="sp"></span>
@@ -145,7 +148,7 @@ tr.free td{background:var(--soft)}tr.hol td{background:var(--rs)}
 <!-- PANEL -->
 <section id="panel" class="hide">
   <header>
-    <div class="ph"><h1>Czas pracy – panel</h1><button id="pRef">Odśwież</button><button id="pBack">Terminal</button></div>
+    <div class="ph"><img class="logo" src="logo.png" alt="" onerror="this.remove()"><h1>Panel</h1><button id="pRef">Odśwież</button><button id="pBack">Terminal</button></div>
     <nav class="tabs" id="tabs"></nav>
   </header>
   <main id="pm"></main>
