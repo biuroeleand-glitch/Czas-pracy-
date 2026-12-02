@@ -49,9 +49,19 @@
   }
 
   /* Pary wejście–wyjście dla jednego pracownika */
-  const roundTs = (ts, r) => r ? Math.round(ts / (r * 60000)) * r * 60000 : ts;
-  function sessions(punches, now, round) {
-    const ps = punches.slice().sort((a, b) => a.ts - b.ts);
+  // r: liczba minut (do najbliższej wielokrotności) albo 'h15' / 'h30' – do pełnej godziny, gdy różnica ≤ 15 / 30 min
+  const roundTs = (ts, r) => {
+    if (!r) return ts;
+    if (typeof r === 'string' && r[0] === 'h') {
+      const tol = Number(r.slice(1)) * 60000, h = Math.round(ts / 3600000) * 3600000;
+      return Math.abs(ts - h) <= tol ? h : ts;
+    }
+    return Math.round(ts / (r * 60000)) * r * 60000;
+  };
+  function sessions(punches, now, round, clamp) {
+    let ps = punches.slice().sort((a, b) => a.ts - b.ts);
+    // automatyczne zamknięcie jest pomijane, jeśli potem przyszło prawdziwe wyjście (np. z kolejki bez zasięgu)
+    ps = ps.filter((p, i) => !(p.src === 'auto' && p.type === 'out' && ps[i + 1] && ps[i + 1].type === 'out' && ps[i + 1].src !== 'auto'));
     const out = [];
     let open = null;
     for (const p of ps) {
@@ -71,8 +81,16 @@
       s.day = ymd(new Date((s.in || s.out).ts));
       s.inT = s.in ? roundTs(s.in.ts, round) : null;
       s.outT = s.out ? roundTs(s.out.ts, round) : null;
+      if (clamp && s.in) {
+        // przed rozpoczęciem dniówki liczy się od jej startu, po jej końcu – do końca (np. 6:46 → 7:00, 15:20 → 15:00)
+        const [ch, cm] = String(clamp).split(':').map(Number), d = new Date(s.in.ts);
+        const st = new Date(d.getFullYear(), d.getMonth(), d.getDate(), ch || 0, cm || 0).getTime(), en = st + 8 * 3600e3;
+        if (s.inT < st) s.inT = st;
+        if (s.outT && s.outT > en) s.outT = en;
+      }
       s.hours = s.in && s.out ? Math.max(0, s.outT - s.inT) / 3600e3 : 0;
       s.site = (s.in && s.in.site) || (s.out && s.out.site) || '';
+      s.auto = !!(s.out && s.out.src === 'auto');
     }
     return out;
   }
@@ -105,8 +123,8 @@
   }
 
   /* Miesięczna ewidencja jednego pracownika */
-  function monthReport(emp, y, m, punches, leaves, sitesById, now, round, daily) {
-    const ss = sessions(punches.filter(p => p.emp === emp), now, round);
+  function monthReport(emp, y, m, punches, leaves, sitesById, now, round, daily, clamp) {
+    const ss = sessions(punches.filter(p => p.emp === emp), now, round, clamp);
     const last = new Date(y, m, 0).getDate();
     const rows = [];
     const sum = { worked: 0, over: 0, night: 0, holi: 0, wyp: 0, naz: 0, l4: 0, other: 0, missing: 0, days: 0 };
@@ -114,7 +132,7 @@
       const d = new Date(y, m - 1, i), key = ymd(d);
       const hol = holidayName(key), dow = d.getDay();
       const daySs = ss.filter(s => s.day === key);
-      let hours = 0, night = 0, first = null, lastOut = null, missing = false;
+      let hours = 0, night = 0, first = null, lastOut = null, missing = false, auto = false, early = 0, late = 0, rawIn = 0, rawOut = 0;
       const sites = [];
       for (const s of daySs) {
         hours += s.hours;
@@ -122,6 +140,17 @@
         if (s.in && (first === null || s.inT < first)) first = s.inT;
         if (s.out && (lastOut === null || s.outT > lastOut)) lastOut = s.outT;
         if (s.missing) missing = true;
+        if (s.auto) auto = true;
+        if (clamp && s.out && s.out.src !== 'auto') {
+          const [ch, cm] = String(clamp).split(':').map(Number);
+          const en = new Date(y, m - 1, i, (ch || 0) + 8, cm || 0).getTime();
+          if (s.out.ts < en && s.out.ts === Math.max.apply(null, daySs.filter(x => x.out).map(x => x.out.ts))) { early = Math.round((en - s.out.ts) / 60000); rawOut = s.out.ts; }
+        }
+        if (clamp && s.in) {
+          const [ch, cm] = String(clamp).split(':').map(Number);
+          const st = new Date(y, m - 1, i, ch || 0, cm || 0).getTime();
+          if (s.in.ts > st && s.in.ts === Math.min.apply(null, daySs.filter(x => x.in).map(x => x.in.ts))) { late = Math.round((s.in.ts - st) / 60000); rawIn = s.in.ts; }
+        }
         const nm = s.site ? ((sitesById[s.site] && sitesById[s.site].name) || '?') : '';
         if (nm && !sites.includes(nm)) sites.push(nm);
       }
@@ -143,7 +172,8 @@
         if (lv.type === 'l4') sum.l4++;
         else if (!free) { if (lv.type === 'wyp') sum.wyp++; else if (lv.type === 'naz') sum.naz++; else sum.other++; }
       }
-      rows.push({ key, d: i, dow, hol, free, first, last: lastOut, hours, over, night, sites, leave: lv, missing });
+      if (auto) sum.auto = (sum.auto || 0) + 1;
+      rows.push({ key, d: i, dow, hol, free, first, last: lastOut, hours, over, night, sites, leave: lv, missing, auto, early, late, rawIn, rawOut });
     }
     return { rows, sum, norm: monthNorm(y, m) };
   }
@@ -269,7 +299,7 @@
     let carry = Number((L[y0] && L[y0].carry) || 0);
     for (let Y = y0; Y <= toYear; Y++) {
       const E = entitlement(emp, Y).days;
-      const used = mine.reduce((a, l) => a + workdaysInYear(String(l.from), String(l.to), Y), 0);
+      const used = mine.reduce((a, l) => a + workdaysInYear(String(l.from), String(l.to), Y), 0) + Number((L[Y] && L[Y].usedBefore) || 0);
       const naz = leaves.filter(l => l.emp === emp.id && l.type === 'naz').reduce((a, l) => a + workdaysInYear(String(l.from), String(l.to), Y), 0);
       const fromOld = Math.max(0, Math.min(carry, used)), fromCur = used - fromOld;
       const leftOld = carry - fromOld, leftCur = E - fromCur;
