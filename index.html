@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#0b0b10">
+<meta name="theme-color" content="#211d17">
 <title>Czas pracy Ele-and</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
@@ -14,15 +14,15 @@
    COLOUR/TYPE: biel, grafit #0b0b10, zieleń sygnałowa #00a862, czerwień świąt #d93a2b; systemowy sans
    LAYOUT: terminal pełnoekranowy; panel – zakładki u góry, treść w jednej kolumnie do 1100px */
 :root{color-scheme:light dark;--bg:light-dark(#fff,#0d0f0e);--ink:light-dark(#0b0b10,#eef2ef);--mut:light-dark(#5d6460,#9aa39e);
---line:light-dark(#e3e7e4,#262b28);--soft:light-dark(#f3f6f4,#161a18);--g:#00a862;--gs:light-dark(#e6f7ef,#0f2a1e);--r:#d93a2b;--rs:light-dark(#fdeceb,#2d1412);--y:#c98a00;--ys:light-dark(#fff5dc,#2b2208)}
+--line:light-dark(#e3e7e4,#262b28);--soft:light-dark(#f3f6f4,#161a18);--g:#00a862;--gs:light-dark(#e6f7ef,#0f2a1e);--r:#d93a2b;--rs:light-dark(#fdeceb,#2d1412);--y:#c98a00;--b:#7d6644;--bd:#211d17;--bl:light-dark(#f4efe6,#2a241b);--ys:light-dark(#fff5dc,#2b2208)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--soft);padding:8px 14px}
-button.pri{background:var(--g);border-color:var(--g);color:#fff;font-weight:600}
+button.pri{background:var(--b);border-color:var(--b);color:#fff;font-weight:600}
 button.dan{color:var(--r)}
-button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--g);outline-offset:2px}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--b);outline-offset:2px}
 input,select,textarea{min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:8px 10px;font-size:16px;width:100%}
 label{display:block;font-size:14px;color:var(--mut);margin:10px 0 4px}
 .hide{display:none!important}
@@ -38,8 +38,9 @@ label{display:block;font-size:14px;color:var(--mut);margin:10px 0 4px}
 .clock{text-align:center;padding:4vh 16px 0}
 .clock b{display:block;font-size:clamp(72px,24vw,150px);line-height:1;font-weight:700;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
 .clock span{color:var(--mut);font-size:18px}
-.tap{margin:4vh auto;width:min(86vw,380px);aspect-ratio:1.586;border-radius:22px;background:#0b0b10;color:#fff;display:grid;place-items:center;text-align:center;padding:20px;position:relative;overflow:hidden}
-.tap:before{content:"";position:absolute;inset:auto -20% -60% auto;width:90%;aspect-ratio:1;border-radius:50%;background:var(--g);opacity:.9}
+.tap{margin:4vh auto;width:min(86vw,380px);aspect-ratio:1.586;border-radius:22px;background:var(--bd);color:#fff;display:grid;place-items:center;text-align:center;padding:20px;position:relative;overflow:hidden}
+.tap:before{content:"";position:absolute;inset:auto -20% -60% auto;width:90%;aspect-ratio:1;border-radius:50%;background:#8a7350;opacity:.95}
+.tap:after{content:"ELE-AND";position:absolute;left:18px;top:14px;font-size:12px;letter-spacing:.3em;color:#c9b48c;font-weight:600}
 .tap>div{position:relative;font-size:22px;font-weight:600;display:flex;flex-direction:column;align-items:center}
 .tap small{display:block;font-weight:400;opacity:.8;font-size:15px;margin-top:6px}
 .waves{width:64px;height:64px;margin:0 auto 8px}
@@ -65,7 +66,7 @@ label{display:block;font-size:14px;color:var(--mut);margin:10px 0 4px}
 .ph h1{font-size:20px;margin:0;flex:1}
 .tabs{display:flex;gap:4px;overflow-x:auto;padding:0 max(3vw,12px) 8px}
 .tabs button{flex:none;border:0;background:none;min-height:40px;border-radius:99px}
-.tabs button.on{background:var(--ink);color:var(--bg)}
+.tabs button.on{background:var(--b);color:#fff}
 main{max-width:1100px;margin:0 auto;padding:16px max(3vw,12px) 60px}
 h2{font-size:24px;margin:8px 0 12px;line-height:1.15}
 h3{font-size:18px;margin:20px 0 8px}
@@ -130,7 +131,7 @@ tr.free td{background:var(--soft)}tr.hol td{background:var(--rs)}
   <div class="clock"><b id="ck">--:--</b><span id="ckd"></span></div>
   <div class="tap" id="tapBox">
     <div>
-      <svg class="waves" viewBox="0 0 64 64" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round"><path d="M22 20c6 7 6 17 0 24"/><path d="M32 14c9 10 9 26 0 36"/><path d="M42 8c12 14 12 34 0 48"/></svg>
+      <svg class="waves" viewBox="0 0 64 64" fill="none" stroke="#e8d9b8" stroke-width="4" stroke-linecap="round"><path d="M22 20c6 7 6 17 0 24"/><path d="M32 14c9 10 9 26 0 36"/><path d="M42 8c12 14 12 34 0 48"/></svg>
       <span id="tapTxt">Przyłóż kartę<br>do tyłu telefonu</span>
       <small id="tapSub"></small>
     </div>
