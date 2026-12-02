@@ -26,9 +26,15 @@ function toast(t, ms) {
 }
 
 async function api(body) {
-  const r = await fetch(cfg.url, { method: 'POST', body: JSON.stringify(body), redirect: 'follow' });
-  const j = await r.json();
-  if (!j.ok) throw new Error(j.error || 'Błąd serwera');
+  let j;
+  try {
+    const r = await fetch(cfg.url, { method: 'POST', body: JSON.stringify(body), redirect: 'follow' });
+    j = await r.json();
+  } catch (e) {
+    const err = new Error(navigator.onLine === false ? 'Brak internetu' : 'Brak odpowiedzi serwera – sprawdź adres aplikacji Google (/exec)');
+    err.net = navigator.onLine === false; err.addr = navigator.onLine !== false; throw err;
+  }
+  if (!j.ok) { const e = new Error(j.error || 'Błąd serwera'); e.server = true; throw e; }
   return j;
 }
 
@@ -40,10 +46,10 @@ function show(id) {
 $('sSave').onclick = async () => {
   const url = $('sUrl').value.trim(), key = $('sKey').value.trim();
   if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)) { $('sMsg').textContent = 'Adres powinien zaczynać się od https://script.google.com/'; return; }
-  cfg = { url, key };
+  const prev = cfg; cfg = { url, key };
   $('sMsg').textContent = 'Sprawdzam…';
-  try { await loadConf(); store.set('cfg', cfg); $('sMsg').textContent = ''; startTerm(); }
-  catch (e) { $('sMsg').textContent = 'Nie udało się: ' + e.message; }
+  try { await loadConf(); store.set('cfg', cfg); $('sMsg').textContent = ''; online = true; startTerm(); }
+  catch (e) { cfg = prev; $('sMsg').textContent = 'Nie udało się: ' + e.message; }
 };
 
 async function loadConf() {
@@ -69,7 +75,7 @@ async function sync() {
     }
     if (!conf.at || Date.now() - conf.at > 10 * 60e3) await loadConf();
     netState(true);
-  } catch (e) { netState(false); }
+  } catch (e) { netState(e.net ? false : e.message); }
   syncing = false;
   status();
   if (queue.length && navigator.onLine !== false && !sync.again) { sync.again = 1; setTimeout(() => { sync.again = 0; sync(); }, 15000); }
@@ -81,9 +87,22 @@ window.addEventListener('offline', () => netState(false));
 setInterval(sync, 60e3);
 
 function status() {
-  const n = $('stNet'); n.textContent = online ? 'Online' : 'Bez zasięgu – zapisuję w telefonie'; n.className = 'pill ' + (online ? 'ok' : 'warn');
+  const n = $('stNet');
+  if (typeof online === 'string') { n.textContent = '⚠ ' + online + ' – kliknij'; n.className = 'pill bad'; n.style.cursor = 'pointer'; n.onclick = () => fixConn(online); }
+  else { n.textContent = online ? 'Online' : 'Bez zasięgu – zapisuję w telefonie'; n.className = 'pill ' + (online ? 'ok' : 'warn'); n.onclick = null; }
   const q = $('stQ'); q.textContent = queue.length ? queue.length + ' do wysłania' : 'Wszystko wysłane'; q.className = 'pill ' + (queue.length ? 'warn' : 'ok');
 }
+
+function fixConn(msg) {
+  modal(`<h2>Odbicia nie wysyłają się</h2><p style="color:var(--r)">${esc(msg)}</p>
+    <p>${/klucz/i.test(msg) ? 'Klucz terminala w telefonie jest inny niż w kodzie Google (linijka TERMINAL_KEY). Wpisz aktualny klucz.' : 'Sprawdź adres aplikacji Google – musi kończyć się na /exec i być z aktualnego wdrożenia.'}</p>
+    <p class="sm mut">Odbicia czekające w telefonie (${queue.length}) zostaną zachowane i wyślą się po poprawce.</p>
+    <div class="row"><button id="fcC">Zamknij</button><button class="pri" id="fcO">Zmień adres / klucz</button></div>`);
+  clearTimeout(modTimer); $('mod').onclick = null;
+  $('fcC').onclick = closeMod;
+  $('fcO').onclick = () => { closeMod(); openSetup(); };
+}
+function openSetup() { $('sUrl').value = cfg ? cfg.url : ''; $('sKey').value = cfg ? cfg.key : ''; $('sMsg').textContent = queue.length ? 'Odbicia w kolejce (' + queue.length + ') zostaną zachowane.' : ''; show('setup'); }
 
 /* ================= NFC + CZYTNIK USB ================= */
 let nfcOn = false, cardHandler = null, nfcReader = null;
@@ -385,10 +404,12 @@ function loginForm(msg) {
     <label for="aPw">Hasło</label><input id="aPw" type="password" autocomplete="current-password">
     <label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input id="aRem" type="checkbox" style="width:22px;min-height:22px" checked> Zapamiętaj na tym telefonie</label>
     <p id="aMsg" style="color:var(--r)">${esc(msg || '')}</p>
-    <div class="row"><button id="aCan">Anuluj</button><button class="pri" id="aOk">Zaloguj</button></div>`);
+    <div class="row"><button id="aCan">Anuluj</button><button class="pri" id="aOk">Zaloguj</button></div>
+    <p style="margin-top:18px"><a href="#" id="aFix" class="sm">Zmień adres serwera / klucz terminala</a></p>`);
   clearTimeout(modTimer);
   $('mod').onclick = null;
   $('aCan').onclick = closeMod;
+  $('aFix').onclick = e => { e.preventDefault(); closeMod(); openSetup(); };
   $('aOk').onclick = async () => {
     const pw = $('aPw').value;
     $('aMsg').textContent = 'Sprawdzam…';
@@ -1126,7 +1147,7 @@ function rUst() {
   });
   $('uSync').onclick = async () => { await sync(); toast(queue.length ? 'Nadal ' + queue.length + ' w kolejce – brak połączenia?' : 'Wysłane'); rUst(); };
   $('uOut').onclick = () => { adminPw = null; store.set('adm', null); startTerm(); };
-  $('uReset').onclick = () => { if (!confirmIn('uReset')) return; if (queue.length) return toast('Najpierw wyślij kolejkę odbić'); cfg = null; store.set('cfg', null); $('sUrl').value = ''; $('sKey').value = ''; show('setup'); };
+  $('uReset').onclick = () => { if (!confirmIn('uReset')) return; openSetup(); };
 }
 
 /* ================= PORTAL PRACOWNIKA (link na prywatny telefon) ================= */
