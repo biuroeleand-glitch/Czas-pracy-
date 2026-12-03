@@ -536,12 +536,13 @@ function empReportHtml(p, forPrint) {
 function rEwid() {
   $('pm').innerHTML = `<div class="row"><div><label for="eM">Miesiąc</label><input type="month" id="eM" value="${selMonth}"></div>
     <div><label for="eE">Pracownik</label><select id="eE">${empOptions(selEmp, true)}</select></div>
-    <div><button class="pri" id="ePr">Drukuj / PDF</button></div><div><button id="eCsv">Eksport do Excela</button></div></div><div id="eOut"></div>`;
+    <div><button class="pri" id="ePr">Drukuj / PDF</button></div><div><button id="eCsv">Eksport do Excela</button></div><div><button id="eMail">Wyślij mailem</button></div></div><div id="eOut"></div>`;
   const emps = selEmp ? D.pracownicy.filter(p => p.id === selEmp) : activeEmps();
   $('eOut').innerHTML = emps.map(p => `<div class="card">${empReportHtml(p, false)}</div>`).join('') || '<p class="mut">Brak pracowników.</p>';
   $('eM').onchange = e => { selMonth = e.target.value || selMonth; rEwid(); };
   $('eE').onchange = e => { selEmp = e.target.value; rEwid(); };
   $('eCsv').onclick = () => exportCsv(emps);
+  $('eMail').onclick = guard(async () => { $('eMail').textContent = 'Wysyłam…'; try { const r = await api({ action: 'sendmonthly', admin: adminPw, month: selMonth }); toast('Ewidencja wysłana do: ' + r.to, 6000); } finally { $('eMail').textContent = 'Wyślij mailem'; } });
   $('ePr').onclick = () => printHtml(emps.map(p => `<div class="pg">${empReportHtml(p, true)}</div>`).join(''));
 }
 function exportCsv(emps) {
@@ -953,14 +954,36 @@ async function rMapa() {
 
 /* ---- Pracownicy ---- */
 function rPrac() {
-  $('pm').innerHTML = `<h2>Pracownicy</h2><div class="row"><div><button class="pri" id="pAdd">+ Dodaj pracownika</button></div></div>
+  $('pm').innerHTML = `<h2>Pracownicy</h2><div class="row"><div><button class="pri" id="pAdd">+ Dodaj pracownika</button></div><div><button id="pSms">✉ Wyślij SMS</button></div></div>
     ${D.pracownicy.map(p => { const cards = String(p.cards || '').split(/\s+/).filter(Boolean); return `<div class="card"><div class="row" style="align-items:center"><div style="flex:3 1 220px"><b>${esc(p.name)}</b> ${Number(p.active) === 0 ? '<span class="tag">nieaktywny</span>' : ''}
-      <div class="sm">${p.pin ? '<span class="tag g">PIN ustawiony</span>' : '<span class="tag r">brak PIN-u</span>'} ${cards.length ? `<span class="tag g">kart: ${cards.length}</span>` : '<span class="tag r">brak karty</span>'} ${Number(p.fails) >= 3 ? ` <span class="tag r">konto zablokowane</span> <button data-unl="${esc(p.id)}" style="min-height:32px;padding:2px 10px">Odblokuj</button>` : ''}${contractTag(p)} <span class="mut">urlop ${esc(C.limitsFor(p, new Date().getFullYear()).wyp)} dni${Number(p.rate) ? ' · ' + esc(p.rate) + ' zł/h' : ''}</span></div>
+      <div class="sm">${p.pin ? '<span class="tag g">PIN ustawiony</span>' : '<span class="tag r">brak PIN-u</span>'} ${cards.length ? `<span class="tag g">kart: ${cards.length}</span>` : '<span class="tag r">brak karty</span>'} ${Number(p.fails) >= 3 ? ` <span class="tag r">konto zablokowane</span> <button data-unl="${esc(p.id)}" style="min-height:32px;padding:2px 10px">Odblokuj</button>` : ''}${contractTag(p)} ${p.phone ? '' : ' <span class="tag">brak telefonu</span>'} <span class="mut">urlop ${esc(C.limitsFor(p, new Date().getFullYear()).wyp)} dni${Number(p.rate) ? ' · ' + esc(p.rate) + ' zł/h' : ''}</span></div>
       ${docsOf(p).length ? `<div class="sm">${docsOf(p).map(d => { const l = d.d ? daysLeft(d.d) : null; return `<span class="tag ${l === null ? '' : l < 0 ? 'r' : l <= 30 ? 'y' : 'g'}">${esc(d.n)}${d.d ? ' do ' + dmy(d.d) : ''}</span>`; }).join(' ')}</div>` : ''}</div>
       <div style="flex:0 0 auto"><button data-p="${esc(p.id)}">Edytuj</button></div></div></div>`; }).join('')}`;
+  $('pSms').onclick = smsForm;
   $('pAdd').onclick = () => empForm({ id: 'p' + uid(), name: '', pin: '', cards: '', active: 1, leaveDays: 26, rate: 0, note: '' }, true);
   $('pm').querySelectorAll('button[data-unl]').forEach(b => b.onclick = guard(async () => { await save('pracownicy', Object.assign({}, D.pracownicy.find(x => x.id === b.dataset.unl), { fails: 0 })); rPrac(); toast('Odblokowano'); }));
   $('pm').querySelectorAll('button[data-p]').forEach(b => b.onclick = () => empForm(Object.assign({}, D.pracownicy.find(p => p.id === b.dataset.p))));
+}
+function smsForm() {
+  const emps = activeEmps();
+  modal(`<h2>SMS do pracowników</h2><p class="sm mut">Wysyłany z telefonu firmowego (musi być włączony i mieć zasięg).</p>
+    ${emps.map(p => `<label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" data-s="${esc(p.id)}" style="width:22px;min-height:22px" ${p.phone ? 'checked' : 'disabled'}> ${esc(p.name)} <span class="sm mut">${esc(p.phone || 'brak telefonu')}</span></label>`).join('')}
+    <label for="smT">Treść</label><textarea id="smT" rows="4" maxlength="600" placeholder="np. Jutro zbiórka 6:45 na Jagodowej 11."></textarea>
+    <button id="smL" style="margin-top:6px">+ Wstaw link do urlopów</button>
+    <p class="sm mut" id="smC">0 znaków</p>
+    <div class="row" style="margin-top:12px"><button id="smX">Anuluj</button><button class="pri" id="smO">Wyślij</button></div>`);
+  clearTimeout(modTimer); $('mod').onclick = null;
+  $('smT').oninput = () => { const n = $('smT').value.length; const pl = /[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]/.test($('smT').value), per = pl ? 67 : 153, one = pl ? 70 : 160; $('smC').textContent = n + ' znaków' + (n > one ? ' – ' + Math.ceil(n / per) + ' SMS-y' + (pl ? ' (polskie znaki skracają SMS)' : '') : ''); };
+  $('smL').onclick = () => { const t = $('smT'); t.value = (t.value ? t.value.trim() + '\n' : '') + 'Urlopy i wnioski (zaloguj sie swoim PIN-em): ' + location.origin + location.pathname + '?api=' + encodeURIComponent(cfg.url); t.oninput(); };
+  $('smX').onclick = closeMod;
+  $('smO').onclick = guard(async () => {
+    const ids = [...$('mod').querySelectorAll('input[data-s]:checked')].map(i => i.dataset.s);
+    if (!ids.length) return toast('Zaznacz odbiorców');
+    if (!$('smT').value.trim()) return toast('Wpisz treść');
+    $('smO').textContent = 'Wysyłam…';
+    const r = await api({ action: 'sms', admin: adminPw, emps: ids, text: $('smT').value.trim() });
+    closeMod(); toast('Wysłano do ' + r.sent + ' os.');
+  });
 }
 function firstCarry(p) { const L = C.jp(p.limits), ks = Object.keys(L).map(Number); return ks.length ? Number(L[Math.min(...ks)].carry || 0) : 0; }
 function empForm(p, isNew) {
@@ -977,6 +1000,7 @@ function empForm(p, isNew) {
   };
   modal(`<h2>${isNew ? 'Nowy pracownik' : esc(p.name)}</h2>
     <label for="eN">Imię i nazwisko</label><input id="eN" value="${esc(p.name)}">
+    <label for="ePh">Telefon (do SMS)</label><input id="ePh" type="tel" inputmode="tel" value="${esc(p.phone || '')}" placeholder="np. 600 100 200">
     <label for="eP">${p.pin ? 'Nowy PIN (zostaw puste, żeby nie zmieniać)' : 'PIN (4 cyfry)'}</label><input id="eP" inputmode="numeric" maxlength="4" pattern="[0-9]*" autocomplete="off">
     <h3>Karty</h3><div id="cList"></div>
     <button id="cScan">Dodaj kartę – przyłóż do telefonu</button>
@@ -1029,6 +1053,7 @@ function empForm(p, isNew) {
     L[Y] = Object.assign({}, C.limitsFor(p, Y), L[Y] || {}, { wyp: Number($('eL').value) || 26, usedBefore: Number($('eUb').value) || 0, ok: 1 }); delete L[Y].inherited;
     if (L[Y].carry == null) L[Y].carry = 0;
     L[Math.min(y0, Y)] = Object.assign(L[Math.min(y0, Y)] || {}, { carry: Number($('eCar').value) || 0 });
+    p.phone = $('ePh').value.trim();
     Object.assign(p, { contract: $('eCt').value, cStart: $('eCs').value, cEnd: $('eCt').value === 'okr' ? $('eCe').value : '', limits: JSON.stringify(L) });
     Object.assign(p, { name, pin: newPin, cards: cards.join(' '), docs: JSON.stringify(docs), leaveDays: Number($('eL').value) || 26, rate: Number($('eR').value) || 0, active: $('eA').checked ? 1 : 0 });
     stop(); $('eOk').textContent = 'Zapisuję…';
@@ -1089,6 +1114,17 @@ function rUst() {
       <p class="sm mut">Wyślij ten link pracownikom SMS-em lub WhatsAppem. Otwiera się w zwykłej przeglądarce – logowanie swoim PIN-em, podgląd urlopu i wnioski. Odbijać się przez ten link nie da. 3 błędne PIN-y blokują konto (odblokujesz w zakładce Pracownicy).</p>
       <input id="uLink" readonly value="${esc(location.origin + location.pathname + '?api=' + encodeURIComponent(cfg.url))}" style="font-size:13px">
       <div class="row" style="margin-top:8px"><button class="pri" id="uLinkC">Kopiuj link</button></div></div>
+    <div class="card"><b>Miesięczna ewidencja mailem</b>
+      <p class="sm mut">W ostatni dzień roboczy miesiąca ok. 16:00 przychodzi mail z ewidencją wszystkich pracowników: PDF do podpisu i plik do Excela. Zawsze do Ciebie, a jeśli wpiszesz adres poniżej – także do księgowej.</p>
+      <label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input id="uMo" type="checkbox" style="width:22px;min-height:22px" ${String(S.monthlyOn) === '0' ? '' : 'checked'}> Wysyłaj automatycznie</label>
+      <label for="uAcc">E-mail księgowej (opcjonalnie, kilka adresów rozdziel przecinkiem)</label><input id="uAcc" type="email" value="${esc(S.accEmail || '')}" placeholder="puste = tylko do Ciebie">
+      <div class="row" style="margin-top:8px"><button class="pri" id="uMoSave">Zapisz</button></div>
+      <div class="row"><div><label for="uMoM">Wyślij teraz ewidencję za</label><input id="uMoM" type="month" value="${selMonth}"></div><div><button id="uMoSend">Wyślij ewidencję teraz</button></div></div></div>
+    <div class="card"><b>SMS z telefonu firmowego</b>
+      <p class="sm mut">Dane z aplikacji „SMS Gateway for Android” na telefonie firmowym (sekcja Cloud Server: Username i Password).</p>
+      <div class="row"><div><label for="uSu">Username</label><input id="uSu" value="${esc(S.smsUser || '')}" autocomplete="off"></div><div><label for="uSp">Password</label><input id="uSp" value="${esc(S.smsPass || '')}" autocomplete="off"></div></div>
+      <div class="row" style="margin-top:8px"><button class="pri" id="uSmsSave">Zapisz</button></div>
+      <div class="row"><div><label for="uSt">Testowy SMS na numer</label><input id="uSt" type="tel" inputmode="tel" placeholder="Twój numer"></div><div><button id="uSmsTest">Wyślij test</button></div></div></div>
     <div class="card"><b>Stanowisko komputerowe (dla osoby bez karty)</b>
       ${pcSt ? `<p>Ten komputer jest stanowiskiem dla: <b>${esc(empName(pcSt.emp))}</b> · oddział: <b>${esc(siteName(pcSt.site))}</b></p><button class="dan" id="pcOff">Wyłącz stanowisko na tym komputerze</button>` : `
       <p class="sm mut">Otwórz panel <b>na komputerze tej osoby</b> i ustaw stanowisko tutaj. Odbijać się będzie PIN-em, bez karty i GPS, a odbicia przypiszą się do wybranego oddziału. Z innych urządzeń jej odbicia z komputera nie zostaną przyjęte.</p>
@@ -1128,6 +1164,27 @@ function rUst() {
   });
   $('uTest').onclick = guard(async () => { $('uTest').textContent = 'Wysyłam…'; await api({ action: 'testmail', admin: adminPw }); toast('Mail wysłany – sprawdź skrzynkę'); $('uTest').textContent = 'Testowy mail dzienny'; });
   $('uTestW').onclick = guard(async () => { $('uTestW').textContent = 'Wysyłam…'; await api({ action: 'testweekly', admin: adminPw }); toast('Mail tygodniowy wysłany'); $('uTestW').textContent = 'Testowy mail tygodniowy'; });
+  $('uMoSave').onclick = guard(async () => {
+    await save('ustawienia', { id: 'monthlyOn', value: $('uMo').checked ? '1' : '0' });
+    await save('ustawienia', { id: 'accEmail', value: $('uAcc').value.trim() });
+    S.monthlyOn = $('uMo').checked ? '1' : '0'; S.accEmail = $('uAcc').value.trim(); toast('Zapisano');
+  });
+  $('uMoSend').onclick = guard(async () => {
+    $('uMoSend').textContent = 'Wysyłam…';
+    try { const r = await api({ action: 'sendmonthly', admin: adminPw, month: $('uMoM').value || selMonth }); toast('Wysłano do: ' + r.to, 6000); }
+    finally { $('uMoSend').textContent = 'Wyślij ewidencję teraz'; }
+  });
+  $('uSmsSave').onclick = guard(async () => {
+    await save('ustawienia', { id: 'smsUser', value: $('uSu').value.trim() });
+    await save('ustawienia', { id: 'smsPass', value: $('uSp').value.trim() });
+    S.smsUser = $('uSu').value.trim(); S.smsPass = $('uSp').value.trim(); toast('Zapisano dane bramki SMS');
+  });
+  $('uSmsTest').onclick = guard(async () => {
+    if (!$('uSt').value.trim()) return toast('Wpisz numer');
+    $('uSmsTest').textContent = 'Wysyłam…';
+    try { await api({ action: 'sms', admin: adminPw, numbers: [$('uSt').value.trim()], text: 'Test SMS z aplikacji Czas pracy Ele-and.' }); toast('Wysłano – sprawdź telefon'); }
+    finally { $('uSmsTest').textContent = 'Wyślij test'; }
+  });
   $('uLinkC').onclick = async () => { try { await navigator.clipboard.writeText($('uLink').value); toast('Skopiowano link'); } catch (e) { $('uLink').select(); toast('Zaznaczono – skopiuj ręcznie'); } };
   const tolShow = () => $('uTolBox').classList.toggle('hide', $('uR').value !== 'h');
   $('uR').onchange = tolShow; tolShow();
