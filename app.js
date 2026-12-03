@@ -1124,6 +1124,12 @@ function rUst() {
       <p class="sm mut">Dane z aplikacji „SMS Gateway for Android” na telefonie firmowym (sekcja Cloud Server: Username i Password).</p>
       <div class="row"><div><label for="uSu">Username</label><input id="uSu" value="${esc(S.smsUser || '')}" autocomplete="off"></div><div><label for="uSp">Password</label><input id="uSp" value="${esc(S.smsPass || '')}" autocomplete="off"></div></div>
       <div class="row" style="margin-top:8px"><button class="pri" id="uSmsSave">Zapisz</button></div>
+      <h3 style="margin-top:18px">Automatyczny SMS: brak odbicia wejścia</h3>
+      <label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input id="uLOn" type="checkbox" style="width:22px;min-height:22px" ${String(S.smsLateOn) === '1' ? 'checked' : ''}> Włączony</label>
+      <p class="sm mut">W dni robocze (bez weekendów i świąt), o wybranej godzinie, SMS idzie do każdego, kto nie ma odbicia wejścia i nie ma zatwierdzonego urlopu ani L4. Wysyła się raz dziennie.</p>
+      <div class="row"><div><label for="uLT">Godzina</label><input id="uLT" type="time" value="${esc(S.smsLateTime || '07:05')}"></div><div><label for="uLB">Kopia do Ciebie – Twój numer (opcjonalnie)</label><input id="uLB" type="tel" inputmode="tel" value="${esc(S.smsBoss || '')}" placeholder="lista spóźnionych na Twój telefon"></div></div>
+      <label for="uLX">Treść ({imie} = imię pracownika)</label><textarea id="uLX" rows="3" maxlength="300">${esc(S.smsLateText || 'Dzień dobry {imie}, nie widzę dziś Twojego odbicia wejścia. Odbij się kartą albo daj znać szefowi. Ele-and')}</textarea>
+      <div class="row" style="margin-top:8px"><button class="pri" id="uLSave">Zapisz regułę</button></div>
       <div class="row"><div><label for="uSt">Testowy SMS na numer</label><input id="uSt" type="tel" inputmode="tel" placeholder="Twój numer"></div><div><button id="uSmsTest">Wyślij test</button></div></div></div>
     <div class="card"><b>Stanowisko komputerowe (dla osoby bez karty)</b>
       ${pcSt ? `<p>Ten komputer jest stanowiskiem dla: <b>${esc(empName(pcSt.emp))}</b> · oddział: <b>${esc(siteName(pcSt.site))}</b></p><button class="dan" id="pcOff">Wyłącz stanowisko na tym komputerze</button>` : `
@@ -1178,6 +1184,11 @@ function rUst() {
     await save('ustawienia', { id: 'smsUser', value: $('uSu').value.trim() });
     await save('ustawienia', { id: 'smsPass', value: $('uSp').value.trim() });
     S.smsUser = $('uSu').value.trim(); S.smsPass = $('uSp').value.trim(); toast('Zapisano dane bramki SMS');
+  });
+  $('uLSave').onclick = guard(async () => {
+    const v = { smsLateOn: $('uLOn').checked ? '1' : '0', smsLateTime: $('uLT').value || '07:05', smsBoss: $('uLB').value.trim(), smsLateText: $('uLX').value.trim() };
+    for (const k in v) { await save('ustawienia', { id: k, value: v[k] }); S[k] = v[k]; }
+    toast(v.smsLateOn === '1' ? 'Reguła włączona – SMS-y od najbliższego dnia roboczego o ' + v.smsLateTime : 'Zapisano (reguła wyłączona)', 5000);
   });
   $('uSmsTest').onclick = guard(async () => {
     if (!$('uSt').value.trim()) return toast('Wpisz numer');
