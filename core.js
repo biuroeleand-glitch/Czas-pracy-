@@ -111,7 +111,6 @@
     wyp: { n: 'Urlop wypoczynkowy', c: 'UW' },
     naz: { n: 'Urlop na żądanie', c: 'UŻ' },
     l4: { n: 'Zwolnienie lekarskie (L4)', c: 'CH' },
-    opk: { n: 'Opieka nad dzieckiem (art. 188)', c: 'OP' },
     oko: { n: 'Urlop okolicznościowy', c: 'UO' },
     bezp: { n: 'Urlop bezpłatny', c: 'UB' },
     inne: { n: 'Inna nieobecność', c: 'IN' }
@@ -294,6 +293,9 @@
     const yrs = Object.keys(L).map(Number).concat(mine.map(l => +String(l.from).slice(0, 4)));
     if (emp.cStart) yrs.push(+String(emp.cStart).slice(0, 4));
     let y0 = yrs.length ? Math.min.apply(null, yrs) : toYear;
+    // rok startu rozliczeń (import z poprzedniego programu) – wcześniejsze lata pomijamy
+    const st = Object.keys(L).filter(k => L[k] && L[k].start).map(Number);
+    if (st.length) y0 = Math.min.apply(null, st);
     if (y0 > toYear) y0 = toYear;
     const out = {};
     let carry = Number((L[y0] && L[y0].carry) || 0);
@@ -333,14 +335,25 @@
       else if (f > today) plan += workdaysInYear(f, t, Y);
       else { done += workdaysInYear(f, today, Y); plan += workdaysInYear(ymd(addDays(parseYmd(today), 1)), t, Y); }
     });
+    done += Number((jp(emp.limits)[Y] || {}).usedBefore || 0); // wykorzystane przed aplikacją
     return { done, plan };
   }
   function typeUsed(emp, leaves, type, Y) {
     return leaves.filter(l => approved(l) && l.emp === emp.id && l.type === type).reduce((a, l) => a + (type === 'l4' ? 0 : workdaysInYear(String(l.from), String(l.to), Y)), 0);
   }
 
+  // ustawienia godzin pracownika: indywidualne (kolumna cfg) albo ogólne z Ustawień
+  function empSettings(emp, S) {
+    S = S || {};
+    const c = jp(emp && emp.cfg);
+    const start = c.start || S.start || '07:00';
+    const raw = c.round != null && c.round !== '' ? c.round : (S.round == null || S.round === '' ? 'h15' : S.round);
+    const round = String(raw)[0] === 'h' ? String(raw) : (Number(raw) || 0);
+    return { start, round, daily: (S.mode || 'dniowki') === 'dniowki' ? start : null, clamp: String(S.clamp) === '0' ? null : start, quiet: !!Number(c.quiet || 0), own: !!(c.start || (c.round != null && c.round !== '')) };
+  }
+
   const fmtH = h => { const t = Math.round(h * 60); return Math.floor(t / 60) + ':' + pad(t % 60); };
 
   root.Core = { roundTs, pad, ymd, parseYmd, addDays, easter, holidays, holidayName, isWorkday, workdaysBetween, monthNorm,
-    sessions, nightHours, LEAVE, leaveOn, monthReport, siteReport, distM, matchSite, fmtH, parsePoly, polyDist, siteDist, matchSites, insertVertex, centroid, jp, workdaysInYear, monthsCovered, limitsFor, yearConfirmed, entitlement, leaveLedger, allocate, typeUsed, usedSplit, approved };
+    sessions, nightHours, LEAVE, leaveOn, monthReport, siteReport, distM, matchSite, fmtH, parsePoly, polyDist, siteDist, matchSites, insertVertex, centroid, jp, workdaysInYear, monthsCovered, limitsFor, yearConfirmed, entitlement, leaveLedger, allocate, typeUsed, usedSplit, approved, empSettings };
 })(typeof window !== 'undefined' ? window : globalThis);

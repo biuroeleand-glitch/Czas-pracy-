@@ -213,7 +213,7 @@ function chooseType(emp) {
     const bIn = `<button class="${sugOut ? '' : 'pri'}" data-t="in">WEJŚCIE<br><small style="font-weight:400;font-size:15px">zaczynam pracę</small></button>`;
     const bOut = `<button class="${sugOut ? 'pri' : ''}" data-t="out">WYJŚCIE<br><small style="font-weight:400;font-size:15px">kończę pracę</small></button>`;
     modal(`<p class="mut">${esc(emp.name)} · ${hm(Date.now())}</p><h2>Co zapisać?</h2>
-      ${l && l.src === 'auto' ? `<div class="card" style="border-color:var(--y);background:var(--ys)"><b>Poprzedni dzień zakończył się automatycznie</b> o ${hm(l.ts)} (${esc(new Date(l.ts).toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: 'numeric' }))}), bo nie było odbicia wyjścia. Pamiętaj o odbiciu przy wyjściu.</div>` : ''}
+      ${l && l.src === 'auto' && !C.empSettings(emp).quiet ? `<div class="card" style="border-color:var(--y);background:var(--ys)"><b>Poprzedni dzień zakończył się automatycznie</b> o ${hm(l.ts)} (${esc(new Date(l.ts).toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: 'numeric' }))}), bo nie było odbicia wyjścia. Pamiętaj o odbiciu przy wyjściu.</div>` : ''}
       ${l ? `<p class="mut">Ostatnio: ${l.type === 'in' ? 'wejście' : 'wyjście'} ${esc(new Date(l.ts).toLocaleString('pl-PL', { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}</p>` : ''}
       <div class="big">${sugOut ? bOut + bIn : bIn + bOut}
       <div class="row"><button data-t="req" style="min-height:56px;font-size:17px">Wniosek o urlop</button><button data-t="bal" style="min-height:56px;font-size:17px">Mój urlop</button></div>
@@ -373,10 +373,11 @@ $('toPanel').onclick = () => openPanel();
 /* ================= PANEL ================= */
 const TABS = [['dzis', 'Dziś'], ['ewid', 'Ewidencja'], ['budowy', 'Budowy'], ['urlopy', 'Urlopy'], ['odbicia', 'Odbicia'], ['mapa', 'Mapa'], ['prac', 'Pracownicy'], ['sprzet', 'Sprzęt'], ['ust', 'Ustawienia']];
 let S = {};
-const roundMin = () => { const r = S.round == null ? 'h15' : S.round; return typeof r === 'string' && r[0] === 'h' ? r : (Number(r) || 0); };
+const roundMin = p => C.empSettings(p, S).round;
 const roundLabel = r => typeof r === 'string' ? 'do pełnej godziny przy różnicy do ' + r.slice(1) + ' min' : 'do ' + r + ' min';
-const clampStart = () => S.clamp === '0' || S.clamp === 0 ? null : (S.start || '07:00');
-const dailyMode = () => (S.mode || 'dniowki') === 'dniowki' ? (S.start || '07:00') : null;
+const clampStart = p => C.empSettings(p, S).clamp;
+const dailyMode = p => C.empSettings(p, S).daily;
+const quietOf = p => C.empSettings(p, S).quiet;
 const docsOf = p => { try { const a = JSON.parse(p.docs || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } };
 const daysLeft = d => Math.round((C.parseYmd(d) - C.parseYmd(C.ymd(new Date()))) / 864e5);
 const contractTag = p => p.contract === 'okr' && p.cEnd ? ` <span class="tag ${daysLeft(p.cEnd) < 0 ? 'r' : daysLeft(p.cEnd) <= 30 ? 'y' : ''}">umowa do ${dmy(p.cEnd)}</span>` : '';
@@ -430,7 +431,7 @@ async function loadAll() {
   D = { pracownicy: j.pracownicy, budowy: j.budowy, odbicia: j.odbicia.map(p => Object.assign(p, { ts: Number(p.ts) })), urlopy: j.urlopy, ustawienia: j.ustawienia || [], sprzet: j.sprzet || [] };
   S = Object.fromEntries(D.ustawienia.map(r => [r.id, r.value]));
   applyTypes();
-  conf = { pracownicy: D.pracownicy.map(p => ({ id: p.id, name: p.name, pin: p.pin, cards: p.cards, active: p.active, leaveDays: p.leaveDays, contract: p.contract, cStart: p.cStart, cEnd: p.cEnd, limits: p.limits })), budowy: D.budowy, urlopy: D.urlopy, types: S.types || '[]', last: conf.last || {}, at: Date.now() };
+  conf = { pracownicy: D.pracownicy.map(p => ({ id: p.id, name: p.name, pin: p.pin, cards: p.cards, active: p.active, leaveDays: p.leaveDays, contract: p.contract, cStart: p.cStart, cEnd: p.cEnd, limits: p.limits, cfg: p.cfg })), budowy: D.budowy, urlopy: D.urlopy, types: S.types || '[]', last: conf.last || {}, at: Date.now() };
   store.set('conf', conf);
 }
 async function save(table, row) {
@@ -515,23 +516,23 @@ const modeTag = o => o.src === 'auto' ? '<span class="tag y">zakończono automat
 /* ---- Ewidencja ---- */
 function empReportHtml(p, forPrint) {
   const [y, m] = ym(selMonth);
-  const R = C.monthReport(p.id, y, m, D.odbicia, D.urlopy, sitesById(), Date.now(), roundMin(), dailyMode(), clampStart());
+  const R = C.monthReport(p.id, y, m, D.odbicia, D.urlopy, sitesById(), Date.now(), roundMin(p), dailyMode(p), clampStart(p));
   const s = R.sum;
   const rows = R.rows.map(r => `<tr class="${r.hol ? 'hol' : r.free ? 'free' : ''}">
     <td class="nowrap">${r.d} ${DOW[r.dow]}</td>
     <td class="n">${r.first ? hm(r.first) : ''}</td><td class="n">${r.last ? hm(r.last) : ''}</td>
     <td class="n">${r.hours ? C.fmtH(r.hours) : ''}</td><td class="n">${r.over ? C.fmtH(r.over) : ''}</td><td class="n">${r.night ? C.fmtH(r.night) : ''}</td>
-    <td>${r.leave ? `<b>${esc(C.LEAVE[r.leave.type] ? C.LEAVE[r.leave.type].c : '')}</b> ` : ''}${r.hol ? esc(r.hol) + ' ' : ''}${!r.hol && r.free && !r.hours ? 'wolne' : ''}${r.missing ? ' <span class="tag r">brak odbicia</span>' : ''}${r.auto ? (forPrint ? ' A' : ' <span class="tag y">zakończono automatycznie</span>') : ''}${r.late && !forPrint ? ` <span class="tag ${r.late > 15 ? 'r' : 'y'}">spóźnienie ${r.late} min (${hm(r.rawIn)})</span>` : ''}${r.early && !forPrint ? ` <span class="tag ${r.early > 15 ? 'r' : 'y'}">wyjście ${r.early} min przed końcem (${hm(r.rawOut)})</span>` : ''}</td>
+    <td>${r.leave ? `<b>${esc(C.LEAVE[r.leave.type] ? C.LEAVE[r.leave.type].c : '')}</b> ` : ''}${r.hol ? esc(r.hol) + ' ' : ''}${!r.hol && r.free && !r.hours ? 'wolne' : ''}${r.missing ? ' <span class="tag r">brak odbicia</span>' : ''}${r.auto ? (forPrint ? ' A' : ` <span class="tag ${quietOf(p) ? '' : 'y'}">zakończono automatycznie</span>`) : ''}${r.late && !forPrint && !quietOf(p) ? ` <span class="tag ${r.late > 15 ? 'r' : 'y'}">spóźnienie ${r.late} min (${hm(r.rawIn)})</span>` : ''}${r.early && !forPrint && !quietOf(p) ? ` <span class="tag ${r.early > 15 ? 'r' : 'y'}">wyjście ${r.early} min przed końcem (${hm(r.rawOut)})</span>` : ''}</td>
     ${forPrint ? '' : `<td class="sm">${esc(r.sites.join(', '))}</td>`}</tr>`).join('');
   return `<h2>Ewidencja czasu pracy – ${esc(monthTitle(selMonth))}</h2>
-    <p>${forPrint ? 'FHU „Ele-and” s.c., ul. Reduta 48/90, 31-241 Kraków · ' : ''}Pracownik: <b>${esc(p.name)}</b> · Wymiar: ${R.norm.hours} h (${R.norm.days} dni)${dailyMode() ? ' · dniówki 8 h (' + esc(dailyMode()) + '–' + hm(C.parseYmd('2000-01-01').getTime() + (Number(dailyMode().split(':')[0]) + 8) * 3600e3 + Number(dailyMode().split(':')[1]) * 60e3) + ')' : roundMin() ? ' · godziny zaokrąglone ' + roundLabel(roundMin()) : ''}</p>
-    ${forPrint ? '' : `<div class="kpis"><div class="kpi"><b>${C.fmtH(s.worked)}</b><span>przepracowane / wymiar ${R.norm.hours} h</span></div>${dailyMode() ? `<div class="kpi"><b>${s.days}</b><span>dni obecności</span></div>` : `<div class="kpi"><b>${C.fmtH(s.over)}</b><span>nadgodziny (ponad 8 h/dzień)</span></div>`}<div class="kpi"><b>${s.wyp + s.naz}</b><span>dni urlopu (w tym ${s.naz} na żądanie)</span></div><div class="kpi"><b>${s.l4}</b><span>dni L4</span></div></div>
-      ${s.auto ? `<p class="tag y">Dni zakończone automatycznie: ${s.auto}</p> ` : ''}${s.missing ? `<p class="tag r">Dni z brakującym odbiciem: ${s.missing} – popraw w zakładce Odbicia</p>` : ''}`}
+    <p>${forPrint ? 'FHU „Ele-and” s.c., ul. Reduta 48/90, 31-241 Kraków · ' : ''}Pracownik: <b>${esc(p.name)}</b> · Wymiar: ${R.norm.hours} h (${R.norm.days} dni)${dailyMode(p) ? ' · dniówki 8 h (' + esc(dailyMode(p)) + '–' + hm(C.parseYmd('2000-01-01').getTime() + (Number(dailyMode(p).split(':')[0]) + 8) * 3600e3 + Number(dailyMode(p).split(':')[1]) * 60e3) + ')' : roundMin(p) ? ' · godziny zaokrąglone ' + roundLabel(roundMin(p)) : ''}</p>
+    ${forPrint ? '' : `<div class="kpis"><div class="kpi"><b>${C.fmtH(s.worked)}</b><span>przepracowane / wymiar ${R.norm.hours} h</span></div>${dailyMode(p) ? `<div class="kpi"><b>${s.days}</b><span>dni obecności</span></div>` : `<div class="kpi"><b>${C.fmtH(s.over)}</b><span>nadgodziny (ponad 8 h/dzień)</span></div>`}<div class="kpi"><b>${s.wyp + s.naz}</b><span>dni urlopu (w tym ${s.naz} na żądanie)</span></div><div class="kpi"><b>${s.l4}</b><span>dni L4</span></div></div>
+      ${s.auto && !quietOf(p) ? `<p class="tag y">Dni zakończone automatycznie: ${s.auto}</p> ` : ''}${s.missing ? `<p class="tag r">Dni z brakującym odbiciem: ${s.missing} – popraw w zakładce Odbicia</p>` : ''}`}
     <div class="scroll"><table><thead><tr><th>Dzień</th><th class="n">Od</th><th class="n">Do</th><th class="n">Godz.</th><th class="n">Nadg.</th><th class="n">Noc</th><th>Nieobecność / uwagi</th>${forPrint ? '' : '<th>Budowa</th>'}</tr></thead>
     <tbody>${rows}</tbody>
     <tfoot><tr><th>Razem</th><th></th><th></th><th class="n">${C.fmtH(s.worked)}</th><th class="n">${C.fmtH(s.over)}</th><th class="n">${C.fmtH(s.night)}</th><th colspan="${forPrint ? 1 : 2}">UW ${s.wyp} · UŻ ${s.naz} · CH ${s.l4} · inne ${s.other}${s.holi ? ' · w niedziele/święta ' + C.fmtH(s.holi) + ' h' : ''}</th></tr></tfoot></table></div>
-    ${forPrint ? `<p style="font-size:8.5pt">UW – urlop wypoczynkowy, UŻ – na żądanie, CH – zwolnienie lekarskie, OP – opieka (art. 188), UO – okolicznościowy, UB – bezpłatny, IN – inna nieobecność, A – zakończono automatycznie (brak odbicia wyjścia). Pora nocna 22:00–6:00.</p>
-      <div class="sig"><div>podpis pracownika</div><div>podpis pracodawcy</div></div>` : ''}`;
+    ${forPrint ? `<p style="font-size:8.5pt">UW – urlop wypoczynkowy, UŻ – na żądanie, CH – zwolnienie lekarskie, UO – okolicznościowy, UB – bezpłatny, IN – inna nieobecność${customTypes().map(t => ', ' + esc(t.c) + ' – ' + esc(t.n)).join('')}, A – zakończono automatycznie (brak odbicia wyjścia). Pora nocna 22:00–6:00.</p>
+      <div class="sig"><div>podpis pracownika</div><div>podpis pracodawcy</div></div>` : `<p class="sm mut">Skróty: UW – urlop wypoczynkowy, UŻ – na żądanie, CH – zwolnienie lekarskie, UO – okolicznościowy, UB – bezpłatny, IN – inna nieobecność${customTypes().map(t => ', ' + esc(t.c) + ' – ' + esc(t.n)).join('')}.</p>`}`;
 }
 function rEwid() {
   $('pm').innerHTML = `<div class="row"><div><label for="eM">Miesiąc</label><input type="month" id="eM" value="${selMonth}"></div>
@@ -551,7 +552,7 @@ function exportCsv(emps) {
   const num = h => String(Math.round(h * 100) / 100).replace('.', ',');
   const L = [['Ewidencja czasu pracy', monthTitle(selMonth), dailyMode() ? 'dniówki 8 h' : 'rzeczywiste godziny'], [],
     ['Pracownik', 'Wymiar (h)', 'Przepracowane (h)', 'Nadgodziny (h)', 'Pora nocna (h)', 'W niedziele/święta (h)', 'Dni obecności', 'Urlop wypoczynkowy (dni)', 'Na żądanie (dni)', 'L4 (dni)', 'Inne nieobecności (dni)', 'Dni z brakiem odbicia']];
-  const reps = emps.map(p => [p, C.monthReport(p.id, y, m, D.odbicia, D.urlopy, sitesById(), Date.now(), roundMin(), dailyMode(), clampStart())]);
+  const reps = emps.map(p => [p, C.monthReport(p.id, y, m, D.odbicia, D.urlopy, sitesById(), Date.now(), roundMin(p), dailyMode(p), clampStart(p))]);
   reps.forEach(([p, R]) => { const s = R.sum; L.push([p.name, R.norm.hours, num(s.worked), num(s.over), num(s.night), num(s.holi), s.days, s.wyp, s.naz, s.l4, s.other, s.missing]); });
   L.push([], ['Szczegóły dzienne'], ['Pracownik', 'Data', 'Dzień', 'Od', 'Do', 'Godziny', 'Nadgodziny', 'Nieobecność', 'Święto', 'Budowa']);
   reps.forEach(([p, R]) => R.rows.forEach(r => { if (r.hours || r.leave || r.first || r.hol) L.push([p.name, dmy(r.key), DOW[r.dow], r.first ? hm(r.first) : '', r.last ? hm(r.last) : '', r.hours ? num(r.hours) : '', r.over ? num(r.over) : '', r.leave ? (C.LEAVE[r.leave.type] || {}).n || '' : '', r.hol, r.sites.join(', ')]); }));
@@ -703,12 +704,11 @@ function rUrl() {
   const bal = activeEmps().map(p => {
     const led = C.leaveLedger(p, D.urlopy, yr)[yr], ent = C.entitlement(p, yr), sp = C.usedSplit(p, D.urlopy, yr, today);
     const cust = custom.filter(t => t.lim).map(t => `<td class="n">${C.typeUsed(p, D.urlopy, t.id, yr)} / ${Number(C.limitsFor(p, yr)[t.id] != null ? C.limitsFor(p, yr)[t.id] : t.lim)}</td>`).join('');
-    const opkLim = Number(C.limitsFor(p, yr).opk != null ? C.limitsFor(p, yr).opk : 2);
     return `<tr><td>${esc(p.name)}${contractTag(p)}${C.yearConfirmed(p, yr) ? '' : ' <span class="tag y">limity niepotwierdzone</span>'}</td>
       <td class="n">${ent.days}${ent.months < 12 ? `<div class="sm mut">${ent.base} × ${ent.months}/12</div>` : ''}</td><td class="n">${led.carryIn}</td>
       <td class="n">${sp.done}</td><td class="n">${sp.plan ? `<b style="color:var(--y)">${sp.plan}</b>` : 0}</td>
       <td class="n"><b style="color:${led.left < 0 ? 'var(--r)' : 'inherit'}">${led.left}</b>${led.leftOld > 0 ? `<div class="sm mut">w tym zaległy ${led.leftOld}</div>` : ''}${led.fromOld ? `<div class="sm mut">${led.fromOld} wzięte z zaległego</div>` : ''}</td>
-      <td class="n">${led.naz} / 4</td><td class="n">${C.typeUsed(p, D.urlopy, 'opk', yr)} / ${opkLim}</td>${cust}</tr>`;
+      <td class="n">${led.naz} / 4</td>${cust}</tr>`;
   }).join('');
   const needYears = [curY].concat(new Date().getMonth() === 11 || yr > curY ? [curY + 1] : []).filter(Y => activeEmps().some(p => !C.yearConfirmed(p, Y)));
   const list = D.urlopy.filter(l => String(l.from).slice(0, 4) === String(yr) || String(l.to).slice(0, 4) === String(yr)).sort((a, b) => a.from < b.from ? -1 : 1);
@@ -721,7 +721,7 @@ function rUrl() {
     <div class="cal">${cells}</div>
     <div class="row" style="margin-top:12px"><div><button class="pri" id="lAdd">+ Dodaj urlop / nieobecność</button></div></div>
     <h3>Stan urlopów ${yr}</h3>
-    <div class="scroll"><table><thead><tr><th>Pracownik</th><th class="n">Przysł. ${yr}</th><th class="n">Zaległy</th><th class="n">Wykorz.</th><th class="n">Zaplan.</th><th class="n">Zostało</th><th class="n">Na żąd.</th><th class="n">Opieka</th>${custom.filter(t => t.lim).map(t => `<th class="n">${esc(t.c)}</th>`).join('')}</tr></thead><tbody>${bal}</tbody></table></div>
+    <div class="scroll"><table><thead><tr><th>Pracownik</th><th class="n">Przysł. ${yr}</th><th class="n">Zaległy</th><th class="n">Wykorz.</th><th class="n">Zaplan.</th><th class="n">Zostało</th><th class="n">Na żąd.</th>${custom.filter(t => t.lim).map(t => `<th class="n">${esc(t.c)}</th>`).join('')}</tr></thead><tbody>${bal}</tbody></table></div>
     <p class="sm mut"><b>Każdy wpisany (zatwierdzony) urlop od razu pomniejsza „Zostało”</b> – także ten w przyszłości. „Wykorz.” to dni już za nami, „Zaplan.” – wpisane na kolejne dni. Urlop wypoczynkowy i na żądanie są odliczane najpierw z zaległego (z poprzednich lat), potem z bieżącego roku. Zaległy urlop trzeba wykorzystać do 30 września. Przy umowie na czas określony wymiar liczony jest proporcjonalnie do końca umowy (niepełny miesiąc = pełny, zaokrąglenie w górę).</p>
     <div class="row"><button data-cy="${yr}">Limity ${yr}</button><button id="tEdit">Rodzaje urlopów</button></div>
     <h3>Wpisy ${yr}</h3>
@@ -758,8 +758,7 @@ function limitsForm(Y, then) {
   modal(`<h2>Limity urlopów ${Y}</h2>
     <p class="sm mut">Wartości podpowiedziane z poprzedniego roku. Sprawdź i zatwierdź. Wymiar 20 dni – staż poniżej 10 lat (z nauką), 26 dni – 10 lat i więcej.</p>
     ${emps.map(p => { const L = C.limitsFor(p, Y); const ent = C.entitlement(Object.assign({}, p), Y); return `<div class="card" data-e="${esc(p.id)}"><b>${esc(p.name)}</b>${contractTag(p)}
-      <div class="row"><div><label>Urlop wypoczynkowy (dni/rok)</label><input type="number" inputmode="numeric" data-k="wyp" value="${esc(L.wyp != null ? L.wyp : (p.leaveDays || 26))}"></div>
-      <div><label>Opieka art. 188 (dni)</label><input type="number" inputmode="numeric" data-k="opk" value="${esc(L.opk != null ? L.opk : 2)}"></div></div>
+      <div class="row"><div><label>Urlop wypoczynkowy (dni/rok)</label><input type="number" inputmode="numeric" data-k="wyp" value="${esc(L.wyp != null ? L.wyp : (p.leaveDays || 26))}"></div></div>
       ${custom.length ? `<div class="row">${custom.map(t => `<div><label>${esc(t.n)} (dni)</label><input type="number" inputmode="numeric" data-k="${esc(t.id)}" value="${esc(L[t.id] != null ? L[t.id] : t.lim)}"></div>`).join('')}</div>` : ''}
       ${ent.months < 12 ? `<p class="sm" style="color:var(--y)">Umowa obejmuje ${ent.months} mies. w ${Y} r. – przysługuje proporcjonalnie ${ent.days} dni.</p>` : ''}</div>`; }).join('')}
     <div class="row" style="margin-top:12px"><button id="yCan">Anuluj</button><button class="pri" id="yOk">Potwierdź limity ${Y}</button></div>`);
@@ -835,11 +834,19 @@ function leaveForm(l, isNew) {
       lines.push('Po tym wpisie zostanie: <b>' + al.left + '</b> dni.');
       if (al.left < 0) warn = 'Brakuje ' + (-al.left) + ' dni urlopu wypoczynkowego.';
       if (type === 'naz') { const u = C.typeUsed(p, D.urlopy.filter(x => x.id !== l.id), 'naz', +f.slice(0, 4)) + n; if (u > 4) warn += ' Przekroczony limit 4 dni urlopu na żądanie (' + u + ').'; }
-    } else if (type === 'opk' || (C.LEAVE[type] && C.LEAVE[type].lim)) {
-      const Y = +f.slice(0, 4), L = C.limitsFor(p, Y), lim = Number(L[type] != null ? L[type] : (type === 'opk' ? 2 : C.LEAVE[type].lim));
+    } else if (C.LEAVE[type] && C.LEAVE[type].lim) {
+      const Y = +f.slice(0, 4), L = C.limitsFor(p, Y), lim = Number(L[type] != null ? L[type] : C.LEAVE[type].lim);
       const u = C.typeUsed(p, D.urlopy.filter(x => x.id !== l.id), type, Y) + n;
       lines.push('Wykorzystane w ' + Y + ' r. po tym wpisie: ' + u + ' / ' + lim + ' dni.');
       if (u > lim) warn = 'Przekroczony limit (' + u + ' / ' + lim + ').';
+    }
+    if (C.LEAVE[type] && (type === 'ws' || /święt/i.test(C.LEAVE[type].n))) {
+      // dzień wolny za święto w sobotę – w tym samym okresie rozliczeniowym (u nas: miesiąc)
+      const sobHol = ym => Object.entries(C.holidays(+ym.slice(0, 4))).filter(([k]) => k.slice(0, 7) === ym && C.parseYmd(k).getDay() === 6);
+      const months = [...new Set([f.slice(0, 7), t.slice(0, 7)])];
+      const found = months.map(sobHol).flat();
+      if (found.length) lines.push('Za święto w sobotę: ' + found.map(([k, v]) => v + ' (' + dmy(k) + ')').join(', ') + '.');
+      months.forEach(m => { if (!sobHol(m).length) warn += ' W miesiącu ' + m.slice(5) + '.' + m.slice(0, 4) + ' nie ma święta w sobotę – dzień wolny za święto trzeba dać w tym samym miesiącu, w którym jest to święto.'; });
     }
     if (p.contract === 'okr' && p.cEnd && t > String(p.cEnd)) warn += ' Umowa kończy się ' + dmy(p.cEnd) + ' – wpis wychodzi poza umowę.';
     $('lBal').innerHTML = lines.map(x => `<p style="margin:4px 0">${x}</p>`).join('') + (warn ? `<p style="color:var(--r);font-weight:600;margin:4px 0">⚠ ${esc(warn.trim())}</p>` : '');
@@ -957,6 +964,7 @@ function rPrac() {
   $('pm').innerHTML = `<h2>Pracownicy</h2><div class="row"><div><button class="pri" id="pAdd">+ Dodaj pracownika</button></div><div><button id="pSms">✉ Wyślij SMS</button></div></div>
     ${D.pracownicy.map(p => { const cards = String(p.cards || '').split(/\s+/).filter(Boolean); return `<div class="card"><div class="row" style="align-items:center"><div style="flex:3 1 220px"><b>${esc(p.name)}</b> ${Number(p.active) === 0 ? '<span class="tag">nieaktywny</span>' : ''}
       <div class="sm">${p.pin ? '<span class="tag g">PIN ustawiony</span>' : '<span class="tag r">brak PIN-u</span>'} ${cards.length ? `<span class="tag g">kart: ${cards.length}</span>` : '<span class="tag r">brak karty</span>'} ${Number(p.fails) >= 3 ? ` <span class="tag r">konto zablokowane</span> <button data-unl="${esc(p.id)}" style="min-height:32px;padding:2px 10px">Odblokuj</button>` : ''}${contractTag(p)} ${p.phone ? '' : ' <span class="tag">brak telefonu</span>'} <span class="mut">urlop ${esc(C.limitsFor(p, new Date().getFullYear()).wyp)} dni${Number(p.rate) ? ' · ' + esc(p.rate) + ' zł/h' : ''}</span></div>
+      ${C.empSettings(p, S).own || C.empSettings(p, S).quiet ? `<div class="sm"><span class="tag">start ${esc(C.empSettings(p, S).start)}</span> <span class="tag">${esc(String(C.empSettings(p, S).round)[0] === 'h' ? '±' + String(C.empSettings(p, S).round).slice(1) + ' min' : C.empSettings(p, S).round ? 'co ' + C.empSettings(p, S).round + ' min' : 'bez zaokr.')}</span>${C.empSettings(p, S).quiet ? ' <span class="tag">bez ostrzeżeń</span>' : ''}</div>` : ''}
       ${docsOf(p).length ? `<div class="sm">${docsOf(p).map(d => { const l = d.d ? daysLeft(d.d) : null; return `<span class="tag ${l === null ? '' : l < 0 ? 'r' : l <= 30 ? 'y' : 'g'}">${esc(d.n)}${d.d ? ' do ' + dmy(d.d) : ''}</span>`; }).join(' ')}</div>` : ''}</div>
       <div style="flex:0 0 auto"><button data-p="${esc(p.id)}">Edytuj</button></div></div></div>`; }).join('')}`;
   $('pSms').onclick = smsForm;
@@ -1019,6 +1027,11 @@ function empForm(p, isNew) {
     <div><label for="eCar">Zaległy urlop na start (dni)</label><input id="eCar" type="number" inputmode="numeric" value="${esc(firstCarry(p))}"></div>
     <div><label for="eUb">Wykorzystane w ${new Date().getFullYear()} przed aplikacją (dni)</label><input id="eUb" type="number" inputmode="numeric" value="${esc(C.jp(p.limits)[new Date().getFullYear()] ? (C.jp(p.limits)[new Date().getFullYear()].usedBefore || 0) : 0)}"></div></div>
     <p class="sm mut">„Zaległy na start” – niewykorzystane dni sprzed rozpoczęcia korzystania z aplikacji. Później zaległy liczy się sam.</p>
+    <h3>Godziny pracy – ustawienia indywidualne</h3>
+    <p class="sm mut">Puste = tak jak w Ustawieniach dla wszystkich (${esc(S.start || '07:00')}, ${esc(roundLabel(roundMin()))}).</p>
+    <div class="row"><div><label for="eSt">Rozpoczęcie pracy</label><input id="eSt" type="time" value="${esc(C.jp(p.cfg).start || '')}"></div>
+    <div><label for="eRo">Zaokrąglanie</label><select id="eRo"><option value="">jak dla wszystkich</option>${[['h15', 'do pełnej godziny ±15 min'], ['h30', 'do pełnej godziny ±30 min'], [0, 'bez zaokrąglania']].map(([v, n]) => `<option value="${v}" ${C.jp(p.cfg).round != null && C.jp(p.cfg).round !== '' && String(C.jp(p.cfg).round) === String(v) ? 'selected' : ''}>${n}</option>`).join('')}</select></div></div>
+    <label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input id="eQ" type="checkbox" style="width:22px;min-height:22px" ${C.empSettings(p).quiet ? 'checked' : ''}> Godziny obojętne – bez ostrzeżeń o spóźnieniach i automatycznym zakończeniu dnia (np. biuro)</label>
     <div class="row">
     <div><label for="eR">Stawka (zł/h, do kosztów budów)</label><input id="eR" type="number" inputmode="decimal" step="0.01" value="${esc(p.rate || '')}"></div></div>
     <label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input id="eA" type="checkbox" style="width:22px;min-height:22px" ${Number(p.active) !== 0 ? 'checked' : ''}> Pracownik aktywny (może się odbijać)</label>
@@ -1054,11 +1067,14 @@ function empForm(p, isNew) {
     if (L[Y].carry == null) L[Y].carry = 0;
     L[Math.min(y0, Y)] = Object.assign(L[Math.min(y0, Y)] || {}, { carry: Number($('eCar').value) || 0 });
     p.phone = $('ePh').value.trim();
+    { const c = C.jp(p.cfg); c.start = $('eSt').value || ''; c.round = $('eRo').value; c.quiet = $('eQ').checked ? 1 : 0;
+      if (!c.start) delete c.start; if (c.round === '') delete c.round; if (!c.quiet) delete c.quiet;
+      p.cfg = Object.keys(c).length ? JSON.stringify(c) : ''; }
     Object.assign(p, { contract: $('eCt').value, cStart: $('eCs').value, cEnd: $('eCt').value === 'okr' ? $('eCe').value : '', limits: JSON.stringify(L) });
     Object.assign(p, { name, pin: newPin, cards: cards.join(' '), docs: JSON.stringify(docs), leaveDays: Number($('eL').value) || 26, rate: Number($('eR').value) || 0, active: $('eA').checked ? 1 : 0 });
     stop(); $('eOk').textContent = 'Zapisuję…';
     await save('pracownicy', p);
-    conf.pracownicy = D.pracownicy.map(x => ({ id: x.id, name: x.name, pin: x.pin, cards: x.cards, active: x.active })); store.set('conf', conf);
+    conf.pracownicy = D.pracownicy.map(x => ({ id: x.id, name: x.name, pin: x.pin, cards: x.cards, active: x.active, leaveDays: x.leaveDays, contract: x.contract, cStart: x.cStart, cEnd: x.cEnd, limits: x.limits, cfg: x.cfg, device: x.device, pcSite: x.pcSite })); store.set('conf', conf);
     closeMod(); rPrac(); toast('Zapisano');
   });
 }
