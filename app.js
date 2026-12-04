@@ -522,7 +522,7 @@ function empReportHtml(p, forPrint) {
     <td class="nowrap">${r.d} ${DOW[r.dow]}</td>
     <td class="n">${r.first ? hm(r.first) : ''}</td><td class="n">${r.last ? hm(r.last) : ''}</td>
     <td class="n">${r.hours ? C.fmtH(r.hours) : ''}</td><td class="n">${r.over ? C.fmtH(r.over) : ''}</td><td class="n">${r.night ? C.fmtH(r.night) : ''}</td>
-    <td>${r.leave ? `<b>${esc(C.LEAVE[r.leave.type] ? C.LEAVE[r.leave.type].c : '')}</b> ` : ''}${r.hol ? esc(r.hol) + ' ' : ''}${!r.hol && r.free && !r.hours ? 'wolne' : ''}${r.missing ? ' <span class="tag r">brak odbicia</span>' : ''}${r.auto ? (forPrint ? ' A' : ` <span class="tag ${quietOf(p) ? '' : 'y'}">zakończono automatycznie</span>`) : ''}${r.late && !forPrint && !quietOf(p) ? ` <span class="tag ${r.late > 15 ? 'r' : 'y'}">spóźnienie ${r.late} min (${hm(r.rawIn)})</span>` : ''}${r.early && !forPrint && !quietOf(p) ? ` <span class="tag ${r.early > 15 ? 'r' : 'y'}">wyjście ${r.early} min przed końcem (${hm(r.rawOut)})</span>` : ''}</td>
+    <td>${r.leave ? `<b>${esc(C.LEAVE[r.leave.type] ? C.LEAVE[r.leave.type].c : '')}</b> ` : ''}${r.hol ? esc(r.hol) + ' ' : ''}${!r.hol && r.free && !r.hours ? 'wolne' : ''}${r.missing ? ' <span class="tag r">brak odbicia</span>' : ''}${r.auto && !forPrint ? (forPrint ? '' : ` <span class="tag ${quietOf(p) ? '' : 'y'}">zakończono automatycznie</span>`) : ''}${r.late && !forPrint && !quietOf(p) ? ` <span class="tag ${r.late > 15 ? 'r' : 'y'}">spóźnienie ${r.late} min (${hm(r.rawIn)})</span>` : ''}${r.early && !forPrint && !quietOf(p) ? ` <span class="tag ${r.early > 15 ? 'r' : 'y'}">wyjście ${r.early} min przed końcem (${hm(r.rawOut)})</span>` : ''}</td>
     ${forPrint ? '' : `<td class="sm">${esc(r.sites.join(', '))}</td>`}</tr>`).join('');
   return `<h2>Ewidencja czasu pracy – ${esc(monthTitle(selMonth))}</h2>
     <p>${forPrint ? 'FHU „Ele-and” s.c., ul. Reduta 48/90, 31-241 Kraków · ' : ''}Pracownik: <b>${esc(p.name)}</b> · Wymiar: ${R.norm.hours} h (${R.norm.days} dni)${dailyMode(p) ? ' · dniówki 8 h (' + esc(dailyMode(p)) + '–' + hm(C.parseYmd('2000-01-01').getTime() + (Number(dailyMode(p).split(':')[0]) + 8) * 3600e3 + Number(dailyMode(p).split(':')[1]) * 60e3) + ')' : roundMin(p) ? ' · godziny zaokrąglone ' + roundLabel(roundMin(p)) : ''}</p>
@@ -531,20 +531,26 @@ function empReportHtml(p, forPrint) {
     <div class="scroll"><table><thead><tr><th>Dzień</th><th class="n">Od</th><th class="n">Do</th><th class="n">Godz.</th><th class="n">Nadg.</th><th class="n">Noc</th><th>Nieobecność / uwagi</th>${forPrint ? '' : '<th>Budowa</th>'}</tr></thead>
     <tbody>${rows}</tbody>
     <tfoot><tr><th>Razem</th><th></th><th></th><th class="n">${C.fmtH(s.worked)}</th><th class="n">${C.fmtH(s.over)}</th><th class="n">${C.fmtH(s.night)}</th><th colspan="${forPrint ? 1 : 2}">UW ${s.wyp} · UŻ ${s.naz} · CH ${s.l4} · inne ${s.other}${s.holi ? ' · w niedziele/święta ' + C.fmtH(s.holi) + ' h' : ''}</th></tr></tfoot></table></div>
-    ${forPrint ? `<p style="font-size:8.5pt">UW – urlop wypoczynkowy, UŻ – na żądanie, CH – zwolnienie lekarskie, UO – okolicznościowy, UB – bezpłatny, IN – inna nieobecność${customTypes().map(t => ', ' + esc(t.c) + ' – ' + esc(t.n)).join('')}, A – zakończono automatycznie (brak odbicia wyjścia). Pora nocna 22:00–6:00.</p>
+    ${forPrint ? `<p style="font-size:8.5pt">UW – urlop wypoczynkowy, UŻ – na żądanie, CH – zwolnienie lekarskie, UO – okolicznościowy, UB – bezpłatny, IN – inna nieobecność${customTypes().map(t => ', ' + esc(t.c) + ' – ' + esc(t.n)).join('')}. Pora nocna 22:00–6:00.</p>
       <div class="sig"><div>podpis pracownika</div><div>podpis pracodawcy</div></div>` : `<p class="sm mut">Skróty: UW – urlop wypoczynkowy, UŻ – na żądanie, CH – zwolnienie lekarskie, UO – okolicznościowy, UB – bezpłatny, IN – inna nieobecność${customTypes().map(t => ', ' + esc(t.c) + ' – ' + esc(t.n)).join('')}.</p>`}`;
 }
 function rEwid() {
   $('pm').innerHTML = `<div class="row"><div><label for="eM">Miesiąc</label><input type="month" id="eM" value="${selMonth}"></div>
     <div><label for="eE">Pracownik</label><select id="eE">${empOptions(selEmp, true)}</select></div>
-    <div><button class="pri" id="ePr">Drukuj / PDF</button></div><div><button id="eCsv">Eksport do Excela</button></div><div><button id="eMail">Wyślij mailem</button></div></div><div id="eOut"></div>`;
+    <div><button class="pri" id="eGr">Zestawienie obecności (1 strona)</button></div><div><button id="ePr">Drukuj szczegóły z godzinami</button></div><div><button id="eCsv">Eksport do Excela</button></div><div><button id="eMail">Wyślij mailem</button></div></div><div id="eOut"></div>`;
   const emps = selEmp ? D.pracownicy.filter(p => p.id === selEmp) : activeEmps();
-  $('eOut').innerHTML = emps.map(p => `<div class="card">${empReportHtml(p, false)}</div>`).join('') || '<p class="mut">Brak pracowników.</p>';
+  $('eOut').innerHTML = (emps.length > 1 ? `<div class="card"><div class="scroll">${gridHtml(emps, true)}</div></div>` : '') + (emps.map(p => `<div class="card">${empReportHtml(p, false)}</div>`).join('') || '<p class="mut">Brak pracowników.</p>');
+  $('eGr').onclick = () => { $('print').innerHTML = `<div class="pg land"><img class="logo" src="logo.png" alt="" onerror="this.remove()">${gridHtml(emps)}</div>`; setTimeout(() => window.print(), 100); };
   $('eM').onchange = e => { selMonth = e.target.value || selMonth; rEwid(); };
   $('eE').onchange = e => { selEmp = e.target.value; rEwid(); };
   $('eCsv').onclick = () => exportCsv(emps);
   $('eMail').onclick = guard(async () => { $('eMail').textContent = 'Wysyłam…'; try { const r = await api({ action: 'sendmonthly', admin: adminPw, month: selMonth }); toast('Ewidencja wysłana do: ' + r.to, 6000); } finally { $('eMail').textContent = 'Wyślij mailem'; } });
   $('ePr').onclick = () => printHtml(emps.map(p => `<div class="pg">${empReportHtml(p, true)}</div>`).join(''));
+}
+function gridHtml(emps, screen) {
+  const [y, m] = ym(selMonth);
+  const list = emps.map(p => ({ id: p.id, name: p.name, quiet: quietOf(p), R: C.monthReport(p.id, y, m, D.odbicia, D.urlopy, sitesById(), Date.now(), roundMin(p), dailyMode(p), clampStart(p)) }));
+  return C.monthGrid(list, y, m, D.odbicia, 'FHU „Ele-and” s.c., ul. Reduta 48/90, 31-241 Kraków', screen);
 }
 function exportCsv(emps) {
   const [y, m] = ym(selMonth);

@@ -177,6 +177,55 @@
     return { rows, sum, norm: monthNorm(y, m) };
   }
 
+  /* Zestawienie obecności – wszyscy pracownicy na jednej stronie (O / kody nieobecności) */
+  function monthGrid(list, y, m, punches, firm, screen) {
+    // screen = widok w programie (ze znacznikami A i !); wydruk i mail – bez nich
+    // list: [{ name, R (monthReport), id, quiet }]
+    const MON = ['styczeń', 'luty', 'marzec', 'kwiecień', 'maj', 'czerwiec', 'lipiec', 'sierpień', 'wrzesień', 'październik', 'listopad', 'grudzień'];
+    const DL = ['n', 'p', 'w', 'ś', 'c', 'p', 's'];
+    const e = v => String(v == null ? '' : v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const off = {};
+    (punches || []).forEach(o => {
+      if (o.siteMode === 'reka' && o.lat !== '' && o.lat != null && Number(o.dist) > 0) off[o.emp + '|' + ymd(new Date(Number(o.ts)))] = 1;
+    });
+    const n = new Date(y, m, 0).getDate();
+    const days = list.length ? list[0].R.rows : [];
+    const bg = r => r.hol ? '#f6d9d9' : r.free ? '#e6e6e6' : '';
+    const th = 'border:1px solid #888;padding:1px 0;text-align:center;font-weight:normal;font-size:7.5pt';
+    const td = 'border:1px solid #888;padding:2px 0;text-align:center;height:22px;font-size:8pt';
+    let h = '<div style="font-family:Arial,sans-serif;color:#000">' +
+      '<div style="font-size:14pt;font-weight:bold">Ewidencja obecności – ' + MON[m - 1] + ' ' + y + '</div>' +
+      '<div style="font-size:9pt;margin:2px 0 8px">' + e(firm || '') + '</div>' +
+      '<table style="border-collapse:collapse;width:100%;min-width:700px;table-layout:fixed;font-size:8pt"><colgroup><col style="width:108px">' +
+      days.map(() => '<col>').join('') + '<col style="width:34px"><col style="width:30px"><col style="width:30px"><col style="width:30px"><col style="width:30px"></colgroup>' +
+      '<tr><th style="' + th + ';text-align:left;padding-left:4px">Pracownik</th>' +
+      days.map(r => '<th style="' + th + ';background:' + (bg(r) || '#f4f0e8') + (r.hol ? ';color:#b00' : '') + '">' + r.d + '<br>' + DL[r.dow] + '</th>').join('') +
+      '<th style="' + th + ';background:#f4f0e8">Obec.</th><th style="' + th + ';background:#f4f0e8">UW</th><th style="' + th + ';background:#f4f0e8">UŻ</th><th style="' + th + ';background:#f4f0e8">CH</th><th style="' + th + ';background:#f4f0e8">Inne</th></tr>';
+    list.forEach(x => {
+      h += '<tr><td style="' + td + ';text-align:left;padding-left:4px;font-weight:bold;font-size:8.5pt;white-space:nowrap;overflow:hidden">' + e(x.name) + '</td>';
+      x.R.rows.forEach(r => {
+        const lv = r.leave && (r.leave.type === 'l4' || !r.free) ? ((LEAVE[r.leave.type] || {}).c || '?') : '';
+        const here = r.hours > 0 || r.first != null;
+        let t = '';
+        if (lv && !here) t = '<b style="font-size:7pt">' + e(lv) + '</b>';
+        else if (here) {
+          t = 'O' + (lv ? '<br><b>' + e(lv) + '</b>' : '');
+          const marks = (r.auto && !x.quiet ? 'A' : '') + (off[x.id + '|' + r.key] ? '!' : '');
+          if (marks && screen) t += '<sup style="font-size:6.5pt;color:#b00">' + marks + '</sup>';
+        }
+        h += '<td style="' + td + (bg(r) ? ';background:' + bg(r) : '') + '">' + t + '</td>';
+      });
+      const s = x.R.sum;
+      h += [s.days, s.wyp, s.naz, s.l4, s.other].map(v => '<td style="' + td + ';font-weight:bold">' + (v || '') + '</td>').join('') + '</tr>';
+    });
+    const cust = Object.keys(LEAVE).filter(k => !['wyp', 'naz', 'l4', 'oko', 'bezp', 'inne'].includes(k)).map(k => ', <b>' + e(LEAVE[k].c) + '</b> – ' + e(LEAVE[k].n.toLowerCase()));
+    h += '</table><div style="font-size:8.5pt;margin-top:8px;line-height:1.5"><b>Legenda:</b> <b>O</b> – obecność w pracy, <b>UW</b> – urlop wypoczynkowy, <b>UŻ</b> – urlop na żądanie, <b>CH</b> – zwolnienie lekarskie (L4), ' +
+      '<b>UO</b> – urlop okolicznościowy, <b>UB</b> – urlop bezpłatny, <b>IN</b> – inna nieobecność' + cust.join('') +
+      '.<br>' + (screen ? '<sup style="color:#b00">A</sup> – dzień zakończony automatycznie (brak odbicia wyjścia), <sup style="color:#b00">!</sup> – odbicie poza budową (widoczne tylko w programie). ' : '') +
+      'Szare pola – sobota/niedziela, czerwone – święto. Kolumny po prawej: liczba dni w miesiącu.</div></div>';
+    return h;
+  }
+
   /* Raport budów za okres */
   function siteReport(punches, emps, from, to, now, round) {
     const res = {};
@@ -355,5 +404,5 @@
   const fmtH = h => { const t = Math.round(h * 60); return Math.floor(t / 60) + ':' + pad(t % 60); };
 
   root.Core = { roundTs, pad, ymd, parseYmd, addDays, easter, holidays, holidayName, isWorkday, workdaysBetween, monthNorm,
-    sessions, nightHours, LEAVE, leaveOn, monthReport, siteReport, distM, matchSite, fmtH, parsePoly, polyDist, siteDist, matchSites, insertVertex, centroid, jp, workdaysInYear, monthsCovered, limitsFor, yearConfirmed, entitlement, leaveLedger, allocate, typeUsed, usedSplit, approved, empSettings };
+    sessions, nightHours, LEAVE, leaveOn, monthReport, siteReport, distM, matchSite, fmtH, parsePoly, polyDist, siteDist, matchSites, insertVertex, centroid, jp, workdaysInYear, monthsCovered, limitsFor, yearConfirmed, entitlement, leaveLedger, allocate, typeUsed, usedSplit, approved, empSettings, monthGrid };
 })(typeof window !== 'undefined' ? window : globalThis);
