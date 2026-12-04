@@ -177,52 +177,57 @@
     return { rows, sum, norm: monthNorm(y, m) };
   }
 
-  /* Zestawienie obecności – wszyscy pracownicy na jednej stronie (O / kody nieobecności) */
+  /* Zestawienie obecności – wszyscy pracownicy na jednej stronie (O / kody nieobecności).
+     Kolory podane też jako atrybut bgcolor, bo konwerter PDF w Google pomija tło z CSS. */
   function monthGrid(list, y, m, punches, firm, screen) {
     // screen = widok w programie (ze znacznikami A i !); wydruk i mail – bez nich
-    // list: [{ name, R (monthReport), id, quiet }]
     const MON = ['styczeń', 'luty', 'marzec', 'kwiecień', 'maj', 'czerwiec', 'lipiec', 'sierpień', 'wrzesień', 'październik', 'listopad', 'grudzień'];
-    const DL = ['n', 'p', 'w', 'ś', 'c', 'p', 's'];
+    const DL = ['nd', 'pn', 'wt', 'śr', 'cz', 'pt', 'sb'];
     const e = v => String(v == null ? '' : v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     const off = {};
     (punches || []).forEach(o => {
       if (o.siteMode === 'reka' && o.lat !== '' && o.lat != null && Number(o.dist) > 0) off[o.emp + '|' + ymd(new Date(Number(o.ts)))] = 1;
     });
-    const n = new Date(y, m, 0).getDate();
     const days = list.length ? list[0].R.rows : [];
-    const bg = r => r.hol ? '#f6d9d9' : r.free ? '#e6e6e6' : '';
-    const th = 'border:1px solid #888;padding:1px 0;text-align:center;font-weight:normal;font-size:7.5pt';
-    const td = 'border:1px solid #888;padding:2px 0;text-align:center;height:22px;font-size:8pt';
+    const bg = r => r.hol ? '#f2c4c4' : r.free ? '#cfcfcf' : '#ffffff';
+    const B = 'border:1px solid #777;';
+    const cell = (r, inner, extra) => '<td width="19" bgcolor="' + bg(r) + '" style="' + B + 'background:' + bg(r) + ';text-align:center;padding:3px 0;font-size:8pt;' + (extra || '') + '">' + inner + '</td>';
     let h = '<div style="font-family:Arial,sans-serif;color:#000">' +
       '<div style="font-size:14pt;font-weight:bold">Ewidencja obecności – ' + MON[m - 1] + ' ' + y + '</div>' +
       '<div style="font-size:9pt;margin:2px 0 8px">' + e(firm || '') + '</div>' +
-      '<table style="border-collapse:collapse;width:100%;min-width:700px;table-layout:fixed;font-size:8pt"><colgroup><col style="width:108px">' +
-      days.map(() => '<col>').join('') + '<col style="width:34px"><col style="width:30px"><col style="width:30px"><col style="width:30px"><col style="width:30px"></colgroup>' +
-      '<tr><th style="' + th + ';text-align:left;padding-left:4px">Pracownik</th>' +
-      days.map(r => '<th style="' + th + ';background:' + (bg(r) || '#f4f0e8') + (r.hol ? ';color:#b00' : '') + '">' + r.d + '<br>' + DL[r.dow] + '</th>').join('') +
-      '<th style="' + th + ';background:#f4f0e8">Obec.</th><th style="' + th + ';background:#f4f0e8">UW</th><th style="' + th + ';background:#f4f0e8">UŻ</th><th style="' + th + ';background:#f4f0e8">CH</th><th style="' + th + ';background:#f4f0e8">Inne</th></tr>';
+      '<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;width:100%;min-width:700px">' +
+      '<tr><td width="104" bgcolor="#eee8dc" style="' + B + 'background:#eee8dc;font-size:8pt;padding:2px 4px">Pracownik</td>' +
+      days.map(r => '<td width="19" bgcolor="' + (r.hol ? '#f2c4c4' : r.free ? '#cfcfcf' : '#eee8dc') + '" style="' + B + 'background:' + (r.hol ? '#f2c4c4' : r.free ? '#cfcfcf' : '#eee8dc') + ';text-align:center;font-size:7.5pt;padding:2px 0;line-height:1.15' + (r.hol ? ';color:#a00' : '') + '"><b>' + r.d + '</b><br>' + DL[r.dow] + '</td>').join('') + '</tr>';
     list.forEach(x => {
-      h += '<tr><td style="' + td + ';text-align:left;padding-left:4px;font-weight:bold;font-size:8.5pt;white-space:nowrap;overflow:hidden">' + e(x.name) + '</td>';
+      h += '<tr><td style="' + B + 'font-size:8.5pt;font-weight:bold;padding:3px 4px;white-space:nowrap">' + e(x.name) + '</td>';
       x.R.rows.forEach(r => {
         const lv = r.leave && (r.leave.type === 'l4' || !r.free) ? ((LEAVE[r.leave.type] || {}).c || '?') : '';
         const here = r.hours > 0 || r.first != null;
         let t = '';
-        if (lv && !here) t = '<b style="font-size:7pt">' + e(lv) + '</b>';
-        else if (here) {
-          t = 'O' + (lv ? '<br><b>' + e(lv) + '</b>' : '');
+        if (here) {
+          t = 'O' + (lv ? '<br><b style="font-size:6.5pt">' + e(lv) + '</b>' : '');
           const marks = (r.auto && !x.quiet ? 'A' : '') + (off[x.id + '|' + r.key] ? '!' : '');
           if (marks && screen) t += '<sup style="font-size:6.5pt;color:#b00">' + marks + '</sup>';
-        }
-        h += '<td style="' + td + (bg(r) ? ';background:' + bg(r) : '') + '">' + t + '</td>';
+        } else if (lv) t = '<b style="font-size:6.5pt">' + e(lv) + '</b>';
+        if (!t && r.free) t = '<span style="color:#888">' + (r.hol ? 'Ś' : '–') + '</span>'; // widoczne też bez kolorów
+        h += cell(r, t);
       });
-      const s = x.R.sum;
-      h += [s.days, s.wyp, s.naz, s.l4, s.other].map(v => '<td style="' + td + ';font-weight:bold">' + (v || '') + '</td>').join('') + '</tr>';
+      h += '</tr>';
     });
+    h += '</table>';
+    // podsumowanie pod spodem
+    const hd = 'border:1px solid #777;background:#eee8dc;font-size:8.5pt;padding:3px 6px;text-align:center';
+    const cd = 'border:1px solid #777;font-size:9pt;padding:3px 6px;text-align:center';
+    h += '<div style="font-size:10pt;font-weight:bold;margin:12px 0 4px">Podsumowanie (liczba dni w miesiącu)</div>' +
+      '<table cellspacing="0" cellpadding="0" style="border-collapse:collapse"><tr><td bgcolor="#eee8dc" style="' + hd + ';text-align:left;width:150px">Pracownik</td>' +
+      ['Obecność', 'Urlop wypocz. (UW)', 'Na żądanie (UŻ)', 'L4 (CH)', 'Inne'].map(t => '<td bgcolor="#eee8dc" style="' + hd + '">' + t + '</td>').join('') + '</tr>' +
+      list.map(x => { const s = x.R.sum; return '<tr><td style="' + cd + ';text-align:left;font-weight:bold">' + e(x.name) + '</td>' + [s.days, s.wyp, s.naz, s.l4, s.other].map(v => '<td style="' + cd + '">' + (v || '–') + '</td>').join('') + '</tr>'; }).join('') +
+      '</table>';
     const cust = Object.keys(LEAVE).filter(k => !['wyp', 'naz', 'l4', 'oko', 'bezp', 'inne'].includes(k)).map(k => ', <b>' + e(LEAVE[k].c) + '</b> – ' + e(LEAVE[k].n.toLowerCase()));
-    h += '</table><div style="font-size:8.5pt;margin-top:8px;line-height:1.5"><b>Legenda:</b> <b>O</b> – obecność w pracy, <b>UW</b> – urlop wypoczynkowy, <b>UŻ</b> – urlop na żądanie, <b>CH</b> – zwolnienie lekarskie (L4), ' +
-      '<b>UO</b> – urlop okolicznościowy, <b>UB</b> – urlop bezpłatny, <b>IN</b> – inna nieobecność' + cust.join('') +
-      '.<br>' + (screen ? '<sup style="color:#b00">A</sup> – dzień zakończony automatycznie (brak odbicia wyjścia), <sup style="color:#b00">!</sup> – odbicie poza budową (widoczne tylko w programie). ' : '') +
-      'Szare pola – sobota/niedziela, czerwone – święto. Kolumny po prawej: liczba dni w miesiącu.</div></div>';
+    h += '<div style="font-size:8.5pt;margin-top:10px;line-height:1.5"><b>Legenda:</b> <b>O</b> – obecność w pracy, <b>UW</b> – urlop wypoczynkowy, <b>UŻ</b> – urlop na żądanie, <b>CH</b> – zwolnienie lekarskie (L4), ' +
+      '<b>UO</b> – urlop okolicznościowy, <b>UB</b> – urlop bezpłatny, <b>IN</b> – inna nieobecność' + cust.join('') + '.<br>' +
+      (screen ? '<sup style="color:#b00">A</sup> – dzień zakończony automatycznie (brak odbicia wyjścia), <sup style="color:#b00">!</sup> – odbicie poza budową (widoczne tylko w programie).<br>' : '') +
+      'Szare kolumny (–) – sobota i niedziela, czerwone (Ś) – święto. Dni tygodnia: pn, wt, śr, cz, pt, sb, nd.</div></div>';
     return h;
   }
 
