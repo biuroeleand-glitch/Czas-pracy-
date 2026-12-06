@@ -371,7 +371,7 @@ async function startTerm() {
 $('toPanel').onclick = () => openPanel();
 
 /* ================= PANEL ================= */
-const TABS = [['dzis', 'Dziś'], ['ewid', 'Ewidencja'], ['budowy', 'Budowy'], ['urlopy', 'Urlopy'], ['odbicia', 'Odbicia'], ['mapa', 'Mapa'], ['prac', 'Pracownicy'], ['sprzet', 'Sprzęt'], ['ust', 'Ustawienia']];
+const TABS = [['dzis', 'Dziś'], ['ewid', 'Ewidencja'], ['budowy', 'Budowy'], ['urlopy', 'Urlopy'], ['odbicia', 'Odbicia'], ['mapa', 'Mapa'], ['prac', 'Pracownicy'], ['sprzet', 'Sprzęt i auta'], ['ust', 'Ustawienia']];
 let S = {};
 const roundMin = p => C.empSettings(p, S).round;
 const roundLabel = r => typeof r === 'string' ? 'do pełnej godziny przy różnicy do ' + r.slice(1) + ' min' : 'do ' + r + ' min';
@@ -428,17 +428,19 @@ $('pRef').onclick = () => openPanel();
 
 async function loadAll() {
   const j = await api({ action: 'all', admin: adminPw });
-  D = { pracownicy: j.pracownicy, budowy: j.budowy, odbicia: j.odbicia.map(p => Object.assign(p, { ts: Number(p.ts) })), urlopy: j.urlopy, ustawienia: j.ustawienia || [], sprzet: j.sprzet || [] };
+  D = { pracownicy: j.pracownicy, budowy: j.budowy, odbicia: j.odbicia.map(p => Object.assign(p, { ts: Number(p.ts) })), urlopy: j.urlopy, ustawienia: j.ustawienia || [], sprzet: j.sprzet || [], pojazdy: j.pojazdy || [] };
   S = Object.fromEntries(D.ustawienia.map(r => [r.id, r.value]));
   applyTypes();
   conf = { pracownicy: D.pracownicy.map(p => ({ id: p.id, name: p.name, pin: p.pin, cards: p.cards, active: p.active, leaveDays: p.leaveDays, contract: p.contract, cStart: p.cStart, cEnd: p.cEnd, limits: p.limits, cfg: p.cfg })), budowy: D.budowy, urlopy: D.urlopy, types: S.types || '[]', last: conf.last || {}, at: Date.now() };
   store.set('conf', conf);
 }
 async function save(table, row) {
-  await api({ action: 'save', admin: adminPw, table, row });
+  const r = await api({ action: 'save', admin: adminPw, table, row });
   const arr = D[table], i = arr.findIndex(r => r.id === row.id);
   if (i >= 0) arr[i] = row; else arr.push(row);
+  return r || {};
 }
+const smsInfo = r => r && r.sms ? (r.sms.ok ? ' · SMS do pracownika wysłany' : ' · SMS nie wysłany (' + (r.sms.error || 'błąd') + ')') : '';
 async function del(table, id) {
   await api({ action: 'delete', admin: adminPw, table, id });
   D[table] = D[table].filter(r => r.id !== id);
@@ -482,6 +484,7 @@ function rDzis() {
   const in30 = C.ymd(new Date(Date.now() + 30 * 864e5));
   const soon = D.urlopy.filter(l => !l.status && String(l.to) >= today && String(l.from) <= in30).sort((a, b) => a.from < b.from ? -1 : 1);
   const expDocs = activeEmps().flatMap(p => docsOf(p).concat(p.contract === 'okr' && p.cEnd ? [{ n: 'Umowa na czas określony', d: String(p.cEnd) }] : []).filter(d => d.d && daysLeft(d.d) <= 30).map(d => ({ p, d, left: daysLeft(d.d) })))
+    .concat((D.pojazdy || []).filter(v => Number(v.active) !== 0 && v.to && daysLeft(String(v.to)) <= 30).map(v => ({ p: { name: v.car + (v.reg ? ' ' + v.reg : '') }, d: { n: v.kind, d: String(v.to) }, left: daysLeft(String(v.to)) })))
     .concat((D.sprzet || []).filter(e => Number(e.active) !== 0 && e.validTo && daysLeft(String(e.validTo)) <= 30).map(e => ({ p: { name: e.name + (e.serial ? ' nr ' + e.serial : '') }, d: { n: 'wzorcowanie', d: String(e.validTo) }, left: daysLeft(String(e.validTo)) })))
     .sort((a, b) => a.left - b.left);
   const flagged = D.odbicia.filter(o => o.ts > Date.now() - 7 * 864e5 && flagOf(o)).sort((a, b) => b.ts - a.ts);
@@ -491,7 +494,7 @@ function rDzis() {
     <div class="scroll"><table><thead><tr><th>Pracownik</th><th>Status</th><th>Budowa</th><th class="n">Dziś</th></tr></thead><tbody>${rows}</tbody></table></div>
     ${D.urlopy.some(l => l.status === 'wniosek') ? `<div class="card" style="border-color:var(--y);background:var(--ys)"><b>Wnioski urlopowe do rozpatrzenia: ${D.urlopy.filter(l => l.status === 'wniosek').length}</b> <button id="goUrl">Rozpatrz</button></div>` : ''}
     ${soon.length ? `<h3>Zaplanowane nieobecności (30 dni)</h3><div class="card">${soon.map(l => `<div>• <b>${esc(empName(l.emp))}</b> – ${esc(C.LEAVE[l.type] ? C.LEAVE[l.type].n : l.type)}: ${dmy(l.from)}${l.to !== l.from ? ' – ' + dmy(l.to) : ''} <span class="mut sm">(${esc(l.days)} dni${l.from <= today ? ', trwa' : ''})</span></div>`).join('')}</div>` : ''}
-    ${expDocs.length ? `<h3>Terminy: umowy, uprawnienia, badania, wzorcowanie</h3><div class="card">${expDocs.map(x => `<div>• <b>${esc(x.p.name)}</b> – ${esc(x.d.n)}: <span class="tag ${x.left < 0 ? 'r' : 'y'}">${x.left < 0 ? 'nieważne od ' + dmy(x.d.d) : x.left === 0 ? 'kończy się dziś' : 'jeszcze ' + x.left + ' dni (do ' + dmy(x.d.d) + ')'}</span></div>`).join('')}</div>` : ''}
+    ${expDocs.length ? `<h3>Terminy: umowy, uprawnienia, badania, wzorcowanie, OC</h3><div class="card">${expDocs.map(x => `<div>• <b>${esc(x.p.name)}</b> – ${esc(x.d.n)}: <span class="tag ${x.left < 0 ? 'r' : 'y'}">${x.left < 0 ? 'nieważne od ' + dmy(x.d.d) : x.left === 0 ? 'kończy się dziś' : 'jeszcze ' + x.left + ' dni (do ' + dmy(x.d.d) + ')'}</span></div>`).join('')}</div>` : ''}
     ${D.pracownicy.some(p => Number(p.fails) >= 3) ? `<div class="card" style="border-color:var(--r);background:var(--rs)"><b>Zablokowane konta (3 błędne PIN-y):</b> ${D.pracownicy.filter(p => Number(p.fails) >= 3).map(p => esc(p.name)).join(', ')} – odblokuj w zakładce Pracownicy.</div>` : ''}
     ${openOld.length || flagged.length ? `<h3>Do sprawdzenia</h3><div class="card">
       ${openOld.map(({ p, x }) => `<div>• <b>${esc(p.name)}</b> ${dmy(x.day)}: <span class="tag r">${x.missing === 'out' ? 'brak wyjścia' : 'brak wejścia'}</span></div>`).join('')}
@@ -694,6 +697,51 @@ function siteForm(b, isNew) {
 }
 function confirmIn(id) { const b = $(id); if (b.dataset.c) return true; b.dataset.c = 1; b.textContent = 'Na pewno? Kliknij ponownie'; return false; }
 
+/* ---- Plan urlopów na cały rok ---- */
+const LV_COL = { wyp: '#9fd39f', naz: '#f4bf73', l4: '#ec9a9a', oko: '#c3b8e6', bezp: '#d6d0c4', inne: '#d6d0c4' };
+function yearPlanHtml(Y, emps) {
+  const MON = ['Styczeń', 'Luty', 'Marzec', 'Kwiecień', 'Maj', 'Czerwiec', 'Lipiec', 'Sierpień', 'Wrzesień', 'Październik', 'Listopad', 'Grudzień'];
+  const DL = ['nd', 'pn', 'wt', 'śr', 'cz', 'pt', 'sb'];
+  const B = 'border:1px solid #bbb;';
+  const lvs = D.urlopy.filter(l => l.status !== 'odrzucony' && String(l.from) <= Y + '-12-31' && String(l.to) >= Y + '-01-01');
+  let h = '';
+  for (let m = 1; m <= 12; m++) {
+    const n = new Date(Y, m, 0).getDate(), days = [];
+    for (let d = 1; d <= n; d++) { const dt = new Date(Y, m - 1, d), k = C.ymd(dt); days.push({ d, k, dow: dt.getDay(), hol: C.holidayName(k), free: !C.isWorkday(dt) }); }
+    const bg = x => x.hol ? '#f2c4c4' : x.free ? '#d9d9d9' : '#fff';
+    let rows = '', cnt = days.map(() => 0);
+    emps.forEach(p => {
+      rows += `<tr><td style="${B}padding:2px 6px;white-space:nowrap;font-weight:600;font-size:12px">${esc(p.name)}</td>` + days.map((x, i) => {
+        const l = lvs.find(l => l.emp === p.id && l.from <= x.k && l.to >= x.k && (l.type === 'l4' || !x.free));
+        if (!l) return `<td style="${B}background:${bg(x)}"></td>`;
+        if (!x.free) cnt[i]++;
+        const code = (C.LEAVE[l.type] || {}).c || '?', pend = l.status === 'wniosek';
+        const col = LV_COL[l.type] || '#a9cbef';
+        return `<td title="${esc(p.name + ': ' + ((C.LEAVE[l.type] || {}).n || l.type) + (pend ? ' – wniosek czeka' : ''))}" style="${B}text-align:center;font-size:9px;font-weight:700;background:${pend ? '#fff' : col};${pend ? 'outline:2px dashed ' + col + ';outline-offset:-3px' : ''}">${esc(code)}${pend ? '?' : ''}</td>`;
+      }).join('') + '</tr>';
+    });
+    rows += `<tr><td style="${B}padding:2px 6px;font-size:11px;color:#666">nieobecnych</td>` + cnt.map(c => `<td style="${B}text-align:center;font-size:10px;font-weight:700;${c >= 2 ? 'background:#ffe08a;color:#7a4b00' : 'color:#999'}">${c || ''}</td>`).join('') + '</tr>';
+    h += `<div style="margin:0 0 14px;break-inside:avoid;page-break-inside:avoid"><div style="font-weight:700;margin:4px 0">${MON[m - 1]} ${Y}</div>
+      <table style="border-collapse:collapse;width:100%;min-width:720px;table-layout:fixed"><colgroup><col style="width:130px">${days.map(() => '<col>').join('')}</colgroup>
+      <tr><td style="${B}"></td>${days.map(x => `<td style="${B}text-align:center;font-size:9px;line-height:1.1;padding:1px 0;background:${x.hol ? '#f2c4c4' : x.free ? '#d9d9d9' : '#f3efe6'}${x.hol ? ';color:#a00' : ''}"><b>${x.d}</b><br>${DL[x.dow]}</td>`).join('')}</tr>${rows}</table></div>`;
+  }
+  const cust = customTypes().map(t => `<span style="display:inline-block;padding:1px 6px;background:#a9cbef;margin-right:6px"><b>${esc(t.c)}</b> ${esc(t.n.toLowerCase())}</span>`).join('');
+  return `<div style="font-family:Arial,sans-serif"><div style="font-size:18px;font-weight:700">Plan urlopów ${Y}</div>
+    <div style="font-size:11px;margin:4px 0 10px;line-height:1.8">
+      <span style="display:inline-block;padding:1px 6px;background:${LV_COL.wyp};margin-right:6px"><b>UW</b> wypoczynkowy</span><span style="display:inline-block;padding:1px 6px;background:${LV_COL.naz};margin-right:6px"><b>UŻ</b> na żądanie</span><span style="display:inline-block;padding:1px 6px;background:${LV_COL.l4};margin-right:6px"><b>CH</b> L4</span><span style="display:inline-block;padding:1px 6px;background:${LV_COL.oko};margin-right:6px"><b>UO</b> okolicznościowy</span>${cust}
+      <span style="display:inline-block;padding:1px 6px;outline:2px dashed #888;outline-offset:-2px;margin-right:6px"><b>?</b> wniosek czeka</span><span style="display:inline-block;padding:1px 6px;background:#ffe08a;margin-right:6px">2+ osoby nieobecne</span>
+      <span style="display:inline-block;padding:1px 6px;background:#d9d9d9;margin-right:6px">weekend</span><span style="display:inline-block;padding:1px 6px;background:#f2c4c4">święto</span></div>${h}</div>`;
+}
+function rYearPlan(Y) {
+  const emps = activeEmps();
+  $('pm').innerHTML = `<div class="row" style="align-items:center"><div style="flex:0 0 auto"><button id="ypBack">← Urlopy</button></div>
+      <div style="flex:0 0 auto"><button id="ypPrev">‹ ${Y - 1}</button></div><div style="flex:0 0 auto"><button id="ypNext">${Y + 1} ›</button></div><div style="flex:0 0 auto"><button class="pri" id="ypPrint">Drukuj</button></div></div>
+    <p class="sm mut">Wszyscy pracownicy, cały rok. Żółte pole w wierszu „nieobecnych” = tego dnia nie ma 2 lub więcej osób – uważaj przy planowaniu robót i kolejnych urlopów.</p>
+    <div class="card"><div class="scroll">${yearPlanHtml(Y, emps)}</div></div>`;
+  $('ypBack').onclick = rUrl; $('ypPrev').onclick = () => rYearPlan(Y - 1); $('ypNext').onclick = () => rYearPlan(Y + 1);
+  $('ypPrint').onclick = () => { $('print').innerHTML = `<div class="pg land yp">${yearPlanHtml(Y, emps)}</div>`; setTimeout(() => window.print(), 100); };
+}
+
 /* ---- Urlopy ---- */
 function rUrl() {
   const [y, m] = ym(calMonth);
@@ -725,7 +773,7 @@ function rUrl() {
     <div class="row" style="align-items:center"><div style="flex:0 0 auto"><button id="cPrev" aria-label="Poprzedni miesiąc">‹</button></div><h2 style="margin:0;flex:1;text-align:center">${esc(monthTitle(calMonth))}</h2><div style="flex:0 0 auto"><button id="cNext" aria-label="Następny miesiąc">›</button></div></div>
     <p class="sm mut">Dotknij dnia, żeby dodać urlop. Czerwone – święta ustawowe, szare – weekend, przerywana ramka „?” – wniosek czeka na akceptację. Wymiar w tym miesiącu: ${C.monthNorm(y, m).hours} h.</p>
     <div class="cal">${cells}</div>
-    <div class="row" style="margin-top:12px"><div><button class="pri" id="lAdd">+ Dodaj urlop / nieobecność</button></div></div>
+    <div class="row" style="margin-top:12px"><div><button class="pri" id="lAdd">+ Dodaj urlop / nieobecność</button></div><div><button id="yPlan">Plan urlopów – cały rok ${yr}</button></div></div>
     <h3>Stan urlopów ${yr}</h3>
     <div class="scroll"><table><thead><tr><th>Pracownik</th><th class="n">Przysł. ${yr}</th><th class="n">Zaległy</th><th class="n">Wykorz.</th><th class="n">Zaplan.</th><th class="n">Zostało</th><th class="n">Na żąd.</th>${custom.filter(t => t.lim).map(t => `<th class="n">${esc(t.c)}</th>`).join('')}</tr></thead><tbody>${bal}</tbody></table></div>
     <p class="sm mut"><b>Każdy wpisany (zatwierdzony) urlop od razu pomniejsza „Zostało”</b> – także ten w przyszłości. „Wykorz.” to dni już za nami, „Zaplan.” – wpisane na kolejne dni. Urlop wypoczynkowy i na żądanie są odliczane najpierw z zaległego (z poprzednich lat), potem z bieżącego roku. Zaległy urlop trzeba wykorzystać do 30 września. Przy umowie na czas określony wymiar liczony jest proporcjonalnie do końca umowy (niepełny miesiąc = pełny, zaokrąglenie w górę).</p>
@@ -741,19 +789,20 @@ function rUrl() {
   $('pm').querySelectorAll('button[data-l]').forEach(b => b.onclick = () => leaveForm(Object.assign({}, D.urlopy.find(l => l.id === b.dataset.l))));
   $('pm').querySelectorAll('button[data-cy]').forEach(b => b.onclick = () => limitsForm(+b.dataset.cy));
   $('tEdit').onclick = typesForm;
+  $('yPlan').onclick = () => rYearPlan(yr);
   const accept = guard(async id => {
     const l = D.urlopy.find(x => x.id === id), emp = D.pracownicy.find(x => x.id === l.emp);
     if (l.type !== 'l4') for (let Y = +String(l.from).slice(0, 4); Y <= +String(l.to).slice(0, 4); Y++) if (!C.yearConfirmed(emp, Y)) { toast('Najpierw potwierdź limity urlopów na ' + Y + ' – potem wniosek zaakceptuje się sam', 5000); return limitsForm(Y, () => accept(id)); }
-    await save('urlopy', Object.assign({}, l, { status: '', reply: '' })); rUrl(); toast('Wniosek zaakceptowany – dni odjęte z puli');
+    const r = await save('urlopy', Object.assign({}, l, { status: '', reply: '' })); rUrl(); toast('Wniosek zaakceptowany – dni odjęte z puli' + smsInfo(r), 5000);
   });
   $('pm').querySelectorAll('button[data-acc]').forEach(b => b.onclick = () => { b.textContent = 'Zapisuję…'; accept(b.dataset.acc); });
   $('pm').querySelectorAll('button[data-rej]').forEach(b => b.onclick = () => {
     const l = D.urlopy.find(x => x.id === b.dataset.rej);
-    modal(`<h2>Odrzuć wniosek</h2><p>${esc(empName(l.emp))}: ${dmy(l.from)} – ${dmy(l.to)}</p><label for="rjR">Powód (pracownik zobaczy go na terminalu)</label><input id="rjR" placeholder="np. termin koliduje z budową">
+    modal(`<h2>Odrzuć wniosek</h2><p>${esc(empName(l.emp))}: ${dmy(l.from)} – ${dmy(l.to)}</p><label for="rjR">Powód (pracownik zobaczy go na terminalu i w SMS-ie)</label><input id="rjR" placeholder="np. termin koliduje z budową">
       <div class="row" style="margin-top:16px"><button id="rjC">Anuluj</button><button class="dan" id="rjO">Odrzuć wniosek</button></div>`);
     clearTimeout(modTimer); $('mod').onclick = null;
     $('rjC').onclick = closeMod;
-    $('rjO').onclick = guard(async () => { await save('urlopy', Object.assign({}, l, { status: 'odrzucony', reply: $('rjR').value.trim() })); closeMod(); rUrl(); toast('Wniosek odrzucony'); });
+    $('rjO').onclick = guard(async () => { const r = await save('urlopy', Object.assign({}, l, { status: 'odrzucony', reply: $('rjR').value.trim() })); closeMod(); rUrl(); toast('Wniosek odrzucony' + smsInfo(r), 5000); });
   });
 }
 
@@ -1097,6 +1146,16 @@ function rSprz() {
       <div class="sm">${e.kind ? esc(e.kind) + ' · ' : ''}${l === null ? '<span class="tag">brak daty</span>' : `<span class="tag ${l < 0 ? 'r' : l <= 30 ? 'y' : 'g'}">${l < 0 ? 'NIEWAŻNE od ' + dmy(e.validTo) : 'ważne do ' + dmy(e.validTo) + (l <= 30 ? ' (' + l + ' dni)' : '')}</span>`}
       ${e.certNo ? ` · świadectwo ${esc(e.certNo)}` : ''}${e.holder ? ` · u: ${esc(e.holder)}` : ''}</div>${e.note ? `<div class="sm mut">${esc(e.note)}</div>` : ''}</div>
       <div style="flex:0 0 auto"><button data-eq="${esc(e.id)}">Edytuj</button></div></div></div>`; }).join('') : '<p class="mut">Nie dodano jeszcze sprzętu.</p>'}`;
+  const vl = (D.pojazdy || []).slice().sort((a, b) => (a.car + a.kind) < (b.car + b.kind) ? -1 : 1);
+  $('pm').insertAdjacentHTML('beforeend', `<h2 style="margin-top:28px">Samochody – OC, AC, przegląd</h2>
+    <p class="sm mut">Przypomnienie mailem 30, 14 i 7 dni przed końcem, w dniu końca i dzień po. Po odnowieniu wpisz nowe daty.</p>
+    <div class="row"><div><button class="pri" id="vAdd">+ Dodaj polisę / przegląd</button></div></div>
+    ${vl.length ? vl.map(v => { const l = v.to ? daysLeft(String(v.to)) : null; return `<div class="card"><div class="row" style="align-items:center"><div style="flex:3 1 220px">
+      <b>${esc(v.car)}</b>${v.reg ? ` <span class="mut sm">${esc(v.reg)}</span>` : ''} · <b>${esc(v.kind)}</b>${Number(v.active) === 0 ? ' <span class="tag">nieaktywne</span>' : ''}
+      <div class="sm">${v.company ? esc(v.company) + ' · ' : ''}${v.number ? 'nr ' + esc(v.number) + ' · ' : ''}${l === null ? '<span class="tag">brak daty</span>' : `<span class="tag ${l < 0 ? 'r' : l <= 30 ? 'y' : 'g'}">${l < 0 ? 'NIEWAŻNE od ' + dmy(v.to) : 'ważne do ' + dmy(v.to) + (l <= 30 ? ' (' + l + ' dni)' : '')}</span>`}</div>
+      ${v.note ? `<div class="sm mut">${esc(v.note)}</div>` : ''}</div><div style="flex:0 0 auto"><button data-veh="${esc(v.id)}">Edytuj</button></div></div></div>`; }).join('') : '<p class="mut">Brak wpisów.</p>'}`);
+  $('vAdd').onclick = () => vehForm({ id: 'v' + uid(), car: '', reg: '', kind: 'OC', company: '', number: '', from: '', to: '', note: '', active: 1 }, true);
+  $('pm').querySelectorAll('button[data-veh]').forEach(b => b.onclick = () => vehForm(Object.assign({}, D.pojazdy.find(x => x.id === b.dataset.veh))));
   $('eqAdd').onclick = () => eqForm({ id: 's' + uid(), name: '', serial: '', kind: EQ_KINDS[0], calDate: '', validTo: '', certNo: '', holder: '', note: '', active: 1 }, true);
   $('pm').querySelectorAll('button[data-eq]').forEach(b => b.onclick = () => eqForm(Object.assign({}, D.sprzet.find(x => x.id === b.dataset.eq))));
 }
@@ -1127,6 +1186,31 @@ function eqForm(e, isNew) {
   });
 }
 
+function vehForm(v, isNew) {
+  const cars = [...new Set((D.pojazdy || []).map(x => x.car).concat(['Ford Tourneo', 'Opel Movano']))];
+  modal(`<h2>${isNew ? 'Nowa polisa / przegląd' : esc(v.car + ' – ' + v.kind)}</h2>
+    <div class="row"><div><label for="vC">Samochód</label><input id="vC" value="${esc(v.car)}" list="vCars"><datalist id="vCars">${cars.map(c => `<option value="${esc(c)}">`).join('')}</datalist></div>
+    <div><label for="vR">Nr rejestracyjny</label><input id="vR" value="${esc(v.reg)}"></div></div>
+    <div class="row"><div><label for="vK">Rodzaj</label><select id="vK">${['OC', 'AC', 'Przegląd techniczny', 'Inne'].map(k => `<option ${k === v.kind ? 'selected' : ''}>${k}</option>`).join('')}</select></div>
+    <div><label for="vCo">Ubezpieczyciel / stacja</label><input id="vCo" value="${esc(v.company)}"></div></div>
+    <label for="vN">Numer polisy</label><input id="vN" value="${esc(v.number)}">
+    <div class="row"><div><label for="vF">Ważne od</label><input id="vF" type="date" value="${esc(v.from || '')}"></div><div><label for="vT">Ważne do</label><input id="vT" type="date" value="${esc(v.to || '')}"></div></div>
+    <label for="vNt">Uwagi</label><input id="vNt" value="${esc(v.note || '')}">
+    <label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input id="vA" type="checkbox" style="width:22px;min-height:22px" ${Number(v.active) !== 0 ? 'checked' : ''}> Przypominaj mailem</label>
+    <div class="row" style="margin-top:16px">${isNew ? '' : '<button class="dan" id="vDel">Usuń</button>'}<button id="vCan">Anuluj</button><button class="pri" id="vOk">Zapisz</button></div>`);
+  clearTimeout(modTimer); $('mod').onclick = null;
+  $('vCan').onclick = closeMod;
+  if ($('vDel')) $('vDel').onclick = guard(async () => { if (!confirmIn('vDel')) return; await del('pojazdy', v.id); closeMod(); rSprz(); });
+  $('vOk').onclick = guard(async () => {
+    if (!$('vC').value.trim()) return toast('Podaj samochód');
+    if (!$('vT').value) return toast('Podaj datę „ważne do”');
+    Object.assign(v, { car: $('vC').value.trim(), reg: $('vR').value.trim(), kind: $('vK').value, company: $('vCo').value.trim(), number: $('vN').value.trim(), from: $('vF').value, to: $('vT').value, note: $('vNt').value.trim(), active: $('vA').checked ? 1 : 0 });
+    $('vOk').textContent = 'Zapisuję…';
+    if (!D.pojazdy) D.pojazdy = [];
+    await save('pojazdy', v); closeMod(); rSprz(); toast('Zapisano');
+  });
+}
+
 /* ---- Ustawienia ---- */
 function rUst() {
   $('pm').innerHTML = `<h2>Ustawienia</h2>
@@ -1152,7 +1236,12 @@ function rUst() {
       <div class="row"><div><label for="uLT">Godzina</label><input id="uLT" type="time" value="${esc(S.smsLateTime || '07:05')}"></div><div><label for="uLB">Kopia do Ciebie – Twój numer (opcjonalnie)</label><input id="uLB" type="tel" inputmode="tel" value="${esc(S.smsBoss || '')}" placeholder="lista spóźnionych na Twój telefon"></div></div>
       <label for="uLX">Treść ({imie} = imię pracownika)</label><textarea id="uLX" rows="3" maxlength="300">${esc(S.smsLateText || 'Dzień dobry {imie}, nie widzę dziś Twojego odbicia wejścia. Odbij się kartą albo daj znać szefowi. Ele-and')}</textarea>
       <div class="row" style="margin-top:8px"><button class="pri" id="uLSave">Zapisz regułę</button></div>
+      <h3 style="margin-top:18px">Automatyczny SMS: decyzja o wniosku urlopowym</h3>
+      <label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input id="uDOn" type="checkbox" style="width:22px;min-height:22px" ${String(S.smsDecisionOn) !== '0' ? 'checked' : ''}> Wysyłaj pracownikowi SMS, gdy zaakceptuję albo odrzucę jego wniosek (z powodem odrzucenia)</label>
       <div class="row"><div><label for="uSt">Testowy SMS na numer</label><input id="uSt" type="tel" inputmode="tel" placeholder="Twój numer"></div><div><button id="uSmsTest">Wyślij test</button></div></div></div>
+    <div class="card"><b>Kopia zapasowa</b>
+      <p class="sm mut">1. dnia każdego miesiąca o 3:00 cały arkusz kopiuje się na Twój Dysk Google do folderu „Czas pracy – kopie zapasowe” (trzymane są 24 ostatnie kopie). Żeby przywrócić dane, otwórz kopię i skopiuj z niej potrzebne wiersze.</p>
+      <div class="row"><div><button id="uBak">Zrób kopię teraz</button></div></div></div>
     <div class="card"><b>Stanowisko komputerowe (dla osoby bez karty)</b>
       ${pcSt ? `<p>Ten komputer jest stanowiskiem dla: <b>${esc(empName(pcSt.emp))}</b> · oddział: <b>${esc(siteName(pcSt.site))}</b></p><button class="dan" id="pcOff">Wyłącz stanowisko na tym komputerze</button>` : `
       <p class="sm mut">Otwórz panel <b>na komputerze tej osoby</b> i ustaw stanowisko tutaj. Odbijać się będzie PIN-em, bez karty i GPS, a odbicia przypiszą się do wybranego oddziału. Z innych urządzeń jej odbicia z komputera nie zostaną przyjęte.</p>
@@ -1207,6 +1296,8 @@ function rUst() {
     await save('ustawienia', { id: 'smsPass', value: $('uSp').value.trim() });
     S.smsUser = $('uSu').value.trim(); S.smsPass = $('uSp').value.trim(); toast('Zapisano dane bramki SMS');
   });
+  $('uBak').onclick = guard(async () => { $('uBak').textContent = 'Kopiuję…'; try { const r = await api({ action: 'backup', admin: adminPw }); toast('Kopia zapisana na Dysku Google: ' + r.name, 7000); } finally { $('uBak').textContent = 'Zrób kopię teraz'; } });
+  $('uDOn').onchange = guard(async () => { const v = $('uDOn').checked ? '1' : '0'; await save('ustawienia', { id: 'smsDecisionOn', value: v }); S.smsDecisionOn = v; toast(v === '1' ? 'SMS po decyzji: włączony' : 'SMS po decyzji: wyłączony'); });
   $('uLSave').onclick = guard(async () => {
     const v = { smsLateOn: $('uLOn').checked ? '1' : '0', smsLateTime: $('uLT').value || '07:05', smsBoss: $('uLB').value.trim(), smsLateText: $('uLX').value.trim() };
     for (const k in v) { await save('ustawienia', { id: k, value: v[k] }); S[k] = v[k]; }
