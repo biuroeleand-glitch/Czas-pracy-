@@ -345,8 +345,9 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 function tick() {
   const d = new Date();
   $('ck').textContent = hm(d);
+  const h = d.getHours(); if ($('ckg')) $('ckg').textContent = h < 5 ? 'Dobranoc' : h < 18 ? 'Dzień dobry' : 'Dobry wieczór';
   const hol = C.holidayName(C.ymd(d));
-  $('ckd').textContent = d.toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long' }) + (hol ? ' · ' + hol : '');
+  $('ckd').textContent = d.toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + (hol ? ' · ' + hol : '');
 }
 setInterval(tick, 5000);
 
@@ -371,7 +372,7 @@ async function startTerm() {
 $('toPanel').onclick = () => openPanel();
 
 /* ================= PANEL ================= */
-const TABS = [['dzis', 'Dziś'], ['ewid', 'Ewidencja'], ['budowy', 'Budowy'], ['urlopy', 'Urlopy'], ['odbicia', 'Odbicia'], ['mapa', 'Mapa'], ['prac', 'Pracownicy'], ['sprzet', 'Sprzęt i auta'], ['ust', 'Ustawienia']];
+const TABS = [['dzis', 'Dziś'], ['ewid', 'Ewidencja'], ['budowy', 'Budowy'], ['urlopy', 'Urlopy'], ['odbicia', 'Odbicia'], ['mapa', 'Mapa'], ['prac', 'Pracownicy'], ['koszty', 'Koszty'], ['sprzet', 'Sprzęt i auta'], ['ust', 'Ustawienia']];
 let S = {};
 const roundMin = p => C.empSettings(p, S).round;
 const roundLabel = r => typeof r === 'string' ? 'do pełnej godziny przy różnicy do ' + r.slice(1) + ' min' : 'do ' + r + ' min';
@@ -428,7 +429,7 @@ $('pRef').onclick = () => openPanel();
 
 async function loadAll() {
   const j = await api({ action: 'all', admin: adminPw });
-  D = { pracownicy: j.pracownicy, budowy: j.budowy, odbicia: j.odbicia.map(p => Object.assign(p, { ts: Number(p.ts) })), urlopy: j.urlopy, ustawienia: j.ustawienia || [], sprzet: j.sprzet || [], pojazdy: j.pojazdy || [] };
+  D = { pracownicy: j.pracownicy, budowy: j.budowy, odbicia: j.odbicia.map(p => Object.assign(p, { ts: Number(p.ts) })), urlopy: j.urlopy, ustawienia: j.ustawienia || [], sprzet: j.sprzet || [], pojazdy: j.pojazdy || [], stale: j.stale || [], koszty: j.koszty || [], podjazdy: j.podjazdy || [] };
   S = Object.fromEntries(D.ustawienia.map(r => [r.id, r.value]));
   applyTypes();
   conf = { pracownicy: D.pracownicy.map(p => ({ id: p.id, name: p.name, pin: p.pin, cards: p.cards, active: p.active, leaveDays: p.leaveDays, contract: p.contract, cStart: p.cStart, cEnd: p.cEnd, limits: p.limits, cfg: p.cfg })), budowy: D.budowy, urlopy: D.urlopy, types: S.types || '[]', last: conf.last || {}, at: Date.now() };
@@ -446,11 +447,27 @@ async function del(table, id) {
   D[table] = D[table].filter(r => r.id !== id);
 }
 
+const ICO = {
+  dzis: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  odbicia: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  urlopy: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  koszty: '<path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/>',
+  wiecej: '<circle cx="6" cy="6" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/>'
+};
+const BNAV = [['dzis', 'Dziś'], ['odbicia', 'Odbicia'], ['urlopy', 'Urlopy'], ['koszty', 'Koszty'], ['wiecej', 'Więcej']];
+function goTab(t) { tab = t; cardHandler = null; if (lmap) { lmap.remove(); lmap = null; } closeMore(); renderTabs(); render(); window.scrollTo(0, 0); }
+function closeMore() { const m = $('moreSheet'); if (m) m.remove(); }
 function renderTabs() {
   $('tabs').innerHTML = TABS.map(([k, n]) => `<button data-t="${k}" class="${k === tab ? 'on' : ''}">${n}</button>`).join('');
-  $('tabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; tab = b.dataset.t; cardHandler = null; if (lmap) { lmap.remove(); lmap = null; } renderTabs(); render(); };
+  $('tabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; goTab(b.dataset.t); };
+  const inMain = BNAV.some(([k]) => k === tab);
+  $('bnav').innerHTML = BNAV.map(([k, n]) => `<button data-b="${k}" class="${k === tab || (k === 'wiecej' && !inMain) ? 'on' : ''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICO[k]}</svg><span>${n}</span></button>`).join('');
+  $('bnav').onclick = e => { const b = e.target.closest('button'); if (b) goTab(b.dataset.b); };
+  const cur = TABS.find(([k]) => k === tab); if ($('pTitle')) $('pTitle').textContent = cur ? cur[1] : tab === 'wiecej' ? 'Więcej' : 'Panel';
 }
 const ini = n => String(n).split(/\s+/).map(w => /^\d+$/.test(w) ? w : w[0]).join('').toUpperCase();
+const AVC = ['#7d6644', '#4f7a5a', '#4a6b8a', '#8a5a4a', '#6b5a8a', '#5a7f80'];
+const av = n => { const t = String(n || '?').trim(), h = [...t].reduce((a, c) => a + c.charCodeAt(0), 0); const i = t.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase(); return `<span class="av" style="background:${AVC[h % AVC.length]}">${esc(i || '?')}</span>`; };
 const empName = id => (D.pracownicy.find(p => p.id === id) || {}).name || '?';
 const siteName = id => id ? ((D.budowy.find(b => b.id === id) || {}).name || '?') : '—';
 const sitesById = () => Object.fromEntries(D.budowy.map(b => [b.id, b]));
@@ -463,12 +480,12 @@ const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(
 
 function render() {
   cardHandler = null;
-  ({ dzis: rDzis, ewid: rEwid, budowy: rBud, urlopy: rUrl, odbicia: rOdb, mapa: rMapa, prac: rPrac, sprzet: rSprz, ust: rUst })[tab]();
+  ({ wiecej: rWiecej, dzis: rDzis, ewid: rEwid, budowy: rBud, urlopy: rUrl, odbicia: rOdb, mapa: rMapa, prac: rPrac, koszty: rKoszty, sprzet: rSprz, ust: rUst })[tab]();
 }
 
 /* ---- Dziś ---- */
 function rDzis() {
-  const today = C.ymd(new Date());
+  const today = C.ymd(new Date()), stat = [];
   const rows = activeEmps().map(p => {
     const ps = D.odbicia.filter(o => o.emp === p.id).sort((a, b) => a.ts - b.ts);
     const last = ps[ps.length - 1];
@@ -477,8 +494,10 @@ function rDzis() {
     const h = ss.reduce((s, x) => s + (x.hours || (x.active ? (Date.now() - x.in.ts) / 3600e3 : 0)), 0);
     const inNow = last && last.type === 'in' && Date.now() - last.ts < 18 * 3600e3;
     const lv = C.leaveOn(D.urlopy, p.id, today);
-    return `<tr><td><b>${esc(p.name)}</b></td><td>${inNow ? `<span class="tag g">w pracy od ${hm(last.ts)}</span>` : lv ? `<span class="tag y">${esc(C.LEAVE[lv.type] ? C.LEAVE[lv.type].n : lv.type)}</span>` : tod.length ? '<span class="tag">po pracy</span>' : '<span class="tag">brak odbić</span>'}</td>
-      <td>${inNow ? esc(siteName(last.site)) : ''}</td><td class="n">${C.fmtH(h)}</td></tr>`;
+    const firstIn = tod.find(o => o.type === 'in'), lastOut = [...tod].reverse().find(o => o.type === 'out');
+    const chip = inNow ? `<span class="tchp g">🕐 ${hm((firstIn || last).ts)} – trwa</span>` : tod.length ? `<span class="tchp">${firstIn ? hm(firstIn.ts) : '?'} – ${lastOut ? hm(lastOut.ts) : '?'}</span>` : lv ? `<span class="tag y">${esc(C.LEAVE[lv.type] ? C.LEAVE[lv.type].n : lv.type)}</span>` : '<span class="tag">brak odbić</span>';
+    stat.push({ p, inNow, lv, none: !inNow && !lv && !tod.length });
+    return `<div class="prow">${av(p.name)}<div class="pmid"><b>${esc(p.name)}</b><div class="sm">${inNow && last.site ? '<span class="mut">' + esc(siteName(last.site)) + '</span>' : ''}</div></div><div class="pright">${chip}<span class="sm mut">${h ? C.fmtH(h) + ' h' : ''}</span></div></div>`;
   }).join('');
   const tp = D.odbicia.filter(o => C.ymd(new Date(o.ts)) === today).sort((a, b) => b.ts - a.ts);
   const in30 = C.ymd(new Date(Date.now() + 30 * 864e5));
@@ -489,11 +508,16 @@ function rDzis() {
     .sort((a, b) => a.left - b.left);
   const flagged = D.odbicia.filter(o => o.ts > Date.now() - 7 * 864e5 && flagOf(o)).sort((a, b) => b.ts - a.ts);
   const openOld = activeEmps().map(p => { const ps = D.odbicia.filter(o => o.emp === p.id); return C.sessions(ps, Date.now()).filter(x => x.missing && x.day > C.ymd(new Date(Date.now() - 31 * 864e5))).map(x => ({ p, x })); }).flat();
-  $('pm').innerHTML = `<h2>${esc(new Date().toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long' }))}</h2>
+  const inW = stat.filter(x => x.inNow), onL = stat.filter(x => x.lv), none = stat.filter(x => x.none && C.isWorkday(new Date()));
+  $('pm').innerHTML = `<div class="hello">👋 Cześć, ${esc(S.bossName || 'Mateusz')}</div><p class="mut" style="margin:0 0 12px">${esc(new Date().toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}</p>
+    <div class="card team"><div class="th"><b>Zespół dzisiaj</b></div>
+      <div class="tw"><div><span class="dot g"></span> W pracy<div class="bign">${inW.length} <span class="mut" style="display:inline;font-size:18px;font-weight:500">z ${stat.length}</span></div></div><div class="stack">${inW.map(x => av(x.p.name)).join('')}</div></div>
+      <div class="tiles"><div class="tile"><span class="dot y"></span> Na urlopie / L4<b>${onL.length}</b><div class="sm mut">${onL.map(x => esc(x.p.name.split(' ')[0])).join(', ')}</div></div>
+        <div class="tile"><span class="dot r"></span> Bez odbicia<b>${none.length}</b><div class="sm mut">${none.map(x => esc(x.p.name.split(' ')[0])).join(', ')}</div></div></div></div>
     ${queue.length ? `<div class="card"><b>${queue.length} odbić czeka w tym telefonie na wysłanie.</b> <button id="syncNow">Wyślij teraz</button></div>` : ''}
-    <div class="scroll"><table><thead><tr><th>Pracownik</th><th>Status</th><th>Budowa</th><th class="n">Dziś</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="card plist">${rows}</div>
     ${D.urlopy.some(l => l.status === 'wniosek') ? `<div class="card" style="border-color:var(--y);background:var(--ys)"><b>Wnioski urlopowe do rozpatrzenia: ${D.urlopy.filter(l => l.status === 'wniosek').length}</b> <button id="goUrl">Rozpatrz</button></div>` : ''}
-    ${soon.length ? `<h3>Zaplanowane nieobecności (30 dni)</h3><div class="card">${soon.map(l => `<div>• <b>${esc(empName(l.emp))}</b> – ${esc(C.LEAVE[l.type] ? C.LEAVE[l.type].n : l.type)}: ${dmy(l.from)}${l.to !== l.from ? ' – ' + dmy(l.to) : ''} <span class="mut sm">(${esc(l.days)} dni${l.from <= today ? ', trwa' : ''})</span></div>`).join('')}</div>` : ''}
+    ${soon.length ? `<h3>Zaplanowane nieobecności (30 dni)</h3>${absWeeks(soon, today, in30)}` : ''}
     ${expDocs.length ? `<h3>Terminy: umowy, uprawnienia, badania, wzorcowanie, OC</h3><div class="card">${expDocs.map(x => `<div>• <b>${esc(x.p.name)}</b> – ${esc(x.d.n)}: <span class="tag ${x.left < 0 ? 'r' : 'y'}">${x.left < 0 ? 'nieważne od ' + dmy(x.d.d) : x.left === 0 ? 'kończy się dziś' : 'jeszcze ' + x.left + ' dni (do ' + dmy(x.d.d) + ')'}</span></div>`).join('')}</div>` : ''}
     ${D.pracownicy.some(p => Number(p.fails) >= 3) ? `<div class="card" style="border-color:var(--r);background:var(--rs)"><b>Zablokowane konta (3 błędne PIN-y):</b> ${D.pracownicy.filter(p => Number(p.fails) >= 3).map(p => esc(p.name)).join(', ')} – odblokuj w zakładce Pracownicy.</div>` : ''}
     ${openOld.length || flagged.length ? `<h3>Do sprawdzenia</h3><div class="card">
@@ -542,7 +566,10 @@ function rEwid() {
     <div><label for="eE">Pracownik</label><select id="eE">${empOptions(selEmp, true)}</select></div>
     <div><button class="pri" id="eGr">Zestawienie obecności (1 strona)</button></div><div><button id="ePr">Drukuj szczegóły z godzinami</button></div><div><button id="eCsv">Eksport do Excela</button></div><div><button id="eMail">Wyślij mailem</button></div></div><div id="eOut"></div>`;
   const emps = selEmp ? D.pracownicy.filter(p => p.id === selEmp) : activeEmps();
-  $('eOut').innerHTML = (emps.length > 1 ? `<div class="card"><div class="scroll">${gridHtml(emps, true)}</div></div>` : '') + (emps.map(p => `<div class="card">${empReportHtml(p, false)}</div>`).join('') || '<p class="mut">Brak pracowników.</p>');
+  const [ey, em] = ym(selMonth), nrm = C.monthNorm(ey, em), norm = typeof nrm === 'object' ? (nrm.hours ?? nrm.h ?? (nrm.days * 8)) : nrm;
+  const sumCards = emps.map(p => { const R = C.monthReport(p.id, ey, em, D.odbicia, D.urlopy, sitesById(), Date.now(), roundMin(p), dailyMode(p), clampStart(p)), sm = R.sum;
+    return `<div class="card ecard"><div class="who">${av(p.name)}<b>${esc(p.name)}</b></div><div class="e3"><div><span class="sm mut">Łączny czas</span><b>${C.fmtH(sm.worked)} h</b></div><div><span class="sm mut">Norma</span><b>${norm} h</b></div><div><span class="sm mut">Dni / urlop / L4</span><b>${sm.days} / ${sm.wyp + sm.naz + sm.other} / ${sm.l4}</b></div></div></div>`; }).join('');
+  $('eOut').innerHTML = `<div class="ecards">${sumCards}</div>` + (emps.length > 1 ? `<div class="card"><div class="scroll">${gridHtml(emps, true)}</div></div>` : '') + (emps.map(p => `<div class="card">${empReportHtml(p, false)}</div>`).join('') || '<p class="mut">Brak pracowników.</p>');
   $('eGr').onclick = () => { $('print').innerHTML = `<div class="pg land"><img class="logo" src="logo.png" alt="" onerror="this.remove()">${gridHtml(emps)}</div>`; setTimeout(() => window.print(), 100); };
   $('eM').onchange = e => { selMonth = e.target.value || selMonth; rEwid(); };
   $('eE').onchange = e => { selEmp = e.target.value; rEwid(); };
@@ -615,6 +642,7 @@ function siteForm(b, isNew) {
     <div id="circBox"><label for="fR">Promień (m)</label><input id="fR" type="number" inputmode="numeric" value="${esc(b.radius || 100)}"></div>
     <button id="fG" style="margin-top:8px">📍 Pokaż moją lokalizację</button>
     <label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input id="fAct" type="checkbox" style="width:22px;min-height:22px" ${Number(b.active) !== 0 ? 'checked' : ''}> Budowa aktywna</label>
+    <label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input id="fGrp" type="checkbox" style="width:22px;min-height:22px" ${b.grp === 'kons' ? 'checked' : ''}> Należy do Konserwacji Oświecenia (osobne rozliczenie)</label>
     <div class="row" style="margin-top:16px">${isNew ? '' : '<button class="dan" id="fDel">Usuń</button>'}<button id="fCan">Anuluj</button><button class="pri" id="fOk">Zapisz</button></div>`);
   clearTimeout(modTimer); $('mod').onclick = null;
   let layer = null, me = null;
@@ -688,7 +716,7 @@ function siteForm(b, isNew) {
     const usePoly = shape === 'poly' && poly.length >= 3;
     const c = usePoly ? C.centroid(poly) : center;
     Object.assign(b, { name: $('fN').value.trim(), address: $('fA').value.trim(), poly: usePoly ? JSON.stringify(poly) : '',
-      lat: c ? +c[0].toFixed(6) : '', lng: c ? +c[1].toFixed(6) : '', radius: Number($('fR').value) || 100, active: $('fAct').checked ? 1 : 0 });
+      lat: c ? +c[0].toFixed(6) : '', lng: c ? +c[1].toFixed(6) : '', radius: Number($('fR').value) || 100, active: $('fAct').checked ? 1 : 0, grp: $('fGrp').checked ? 'kons' : '' });
     $('fOk').textContent = 'Zapisuję…';
     await save('budowy', b);
     conf.budowy = D.budowy; store.set('conf', conf);
@@ -696,6 +724,249 @@ function siteForm(b, isNew) {
   });
 }
 function confirmIn(id) { const b = $(id); if (b.dataset.c) return true; b.dataset.c = 1; b.textContent = 'Na pewno? Kliknij ponownie'; return false; }
+
+const TILE_ICO = {
+  ewid: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4v-1h6v1M9 12l2 2 4-4"/>',
+  budowy: '<path d="M4 21V8l8-5 8 5v13"/><path d="M9 21v-6h6v6"/>',
+  mapa: '<circle cx="12" cy="11" r="3"/><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/>',
+  prac: '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14c2.8 0 5 2.2 5 5"/>',
+  sprzet: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.6-.4-.4-2.6z"/>',
+  ust: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'
+};
+function rWiecej() {
+  const svg = k => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${TILE_ICO[k] || ''}</svg>`;
+  const tiles = [['ewid', 'Ewidencja'], ['prac', 'Pracownicy'], ['budowy', 'Budowy'], ['mapa', 'Mapa'], ['sprzet', 'Sprzęt i auta']];
+  $('pm').innerHTML = `<div class="tgrid">${tiles.map(([k, n]) => `<button class="tl" data-go="${k}">${svg(k)}<b>${n}</b></button>`).join('')}</div>
+    <div class="card mlist">
+      <div class="who" style="padding:8px 0 12px">${av(S.bossName || 'Mateusz')}<div><b>${esc(S.bossName || 'Mateusz')}</b><div class="sm mut">${esc(S.email || 'biuro.eleand@gmail.com')}</div></div></div>
+      <button data-go="ust">${svg('ust')}<span>Ustawienia</span><i>→</i></button>
+      <button id="wTerm"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="2" width="12" height="20" rx="2"/><circle cx="12" cy="17" r="1"/></svg><span>Tryb terminala (odbijanie)</span><i>→</i></button>
+      <button id="wRef"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></svg><span>Odśwież dane</span><i>→</i></button>
+    </div>`;
+  $('pm').querySelectorAll('[data-go]').forEach(b => b.onclick = () => goTab(b.dataset.go));
+  $('wTerm').onclick = () => $('pBack').click(); $('wRef').onclick = () => $('pRef').click();
+}
+
+/* ---- Koszty: rozliczenie budów, Konserwacja Oświecenia, podjazdy ---- */
+const numIn = v => { const n = Number(String(v || '').replace(/\s/g, '').replace(',', '.')); return isFinite(n) ? n : 0; };
+const zl = v => C.zl(v) + ' zł';
+let kView = 'rozl', kMonth = (() => { const d = new Date(); return d.getFullYear() + '-' + C.pad(d.getMonth() + 1); })(), kSite = '';
+function carRules() { try { return JSON.parse(S.carRules || '{}') || {}; } catch (e) { return {}; } }
+function costCtx() { return { emps: D.pracownicy, sites: D.budowy, punches: D.odbicia, stale: D.stale, koszty: D.koszty, podjazdy: D.podjazdy, pojazdy: D.pojazdy, carRules: carRules(), now: Date.now() }; }
+const KCOLS = [['dni', 'Dni ekipy'], ['praca', 'Praca'], ['opel', 'Opel'], ['ford', 'Ford'], ['ogolne', 'Ogólne'], ['material', 'Materiały'], ['stale', 'Konserw. własne'], ['podjazdy', 'Podjazdy'], ['koszt', 'Koszty'], ['przychod', 'Przychód'], ['zysk', 'Zysk przed pod.'], ['podatek', 'Podatek'], ['netto', 'Zysk na czysto']];
+function costTable(rows, tot, first) {
+  const cell = (r, c) => c === 'dni' ? (r.dni ? Math.round(r.dni * 10) / 10 : '') : (r[c] ? C.zl(r[c]) : '–');
+  const col = (r, c) => c === 'netto' || c === 'zysk' ? `color:${r[c] < 0 ? 'var(--r)' : r[c] > 0 ? 'var(--g)' : 'inherit'};font-weight:700` : c === 'koszt' ? 'font-weight:700' : '';
+  return `<div class="scroll"><table><thead><tr><th>${first || 'Budowa'}</th>${KCOLS.map(c => `<th class="n">${c[1]}</th>`).join('')}</tr></thead><tbody>
+    ${rows.map(r => `<tr><td>${r.link ? `<a href="#" data-ksite="${esc(r.id)}">${esc(r.name)}</a>` : esc(r.name)}</td>${KCOLS.map(c => `<td class="n" style="${col(r, c[0])}">${cell(r, c[0])}</td>`).join('')}</tr>`).join('')}
+    ${tot ? `<tr><th>${esc(tot.name || 'Razem')}</th>${KCOLS.map(c => `<th class="n" style="${col(tot, c[0])}">${cell(tot, c[0])}</th>`).join('')}</tr>` : ''}</tbody></table></div>`;
+}
+const kMonths = (a, b) => { const out = []; let [y, m] = ym(a); const [y2, m2] = ym(b); while (y < y2 || (y === y2 && m <= m2)) { out.push(y + '-' + C.pad(m)); m++; if (m > 12) { m = 1; y++; } } return out; };
+function sumRows(list, name) { const t = { name }; list.forEach(r => KCOLS.forEach(([c]) => { t[c] = (t[c] || 0) + (r[c] || 0); })); return t; }
+function rKoszty() {
+  const views = [['rozl', 'Rozliczenie miesiąca'], ['wpisy', 'Wpisy miesiąca'], ['kons', 'Konserwacja Oświecenia'], ['bud', 'Budowa – całość'], ['pod', 'Podjazdy awaryjne'], ['stale', 'Koszty stałe']];
+  const head = `<div class="row" style="flex-wrap:wrap;gap:6px">${views.map(([k, n]) => `<div style="flex:0 0 auto"><button data-kv="${k}" class="${kView === k ? 'pri' : ''}">${n}</button></div>`).join('')}</div>`;
+  const monthPick = kView === 'rozl' || kView === 'wpisy' ? `<div class="row"><div><label for="kM">Miesiąc</label><input id="kM" type="month" value="${kMonth}"></div></div>` : '';
+  $('pm').innerHTML = head + monthPick + '<div id="kBody"></div>';
+  $('pm').querySelectorAll('[data-kv]').forEach(b => b.onclick = () => { kView = b.dataset.kv; rKoszty(); });
+  if ($('kM')) $('kM').onchange = () => { kMonth = $('kM').value || kMonth; rKoszty(); };
+  ({ rozl: kRozl, wpisy: kWpisy, kons: kKons, bud: kBud, pod: kPod, stale: kStale })[kView]();
+}
+function kRozl() {
+  const R = C.costReport(kMonth, costCtx());
+  const zm = D.pracownicy.filter(p => Number(p.active) !== 0 && D.stale.some(x => x.kind === 'pensja' && x.target === p.id));
+  const brakZm = zm.filter(p => !D.koszty.some(x => x.kind === 'pensja_zm' && x.target === p.id && x.month === kMonth));
+  const autoN = D.koszty.filter(x => x.kind === 'auto' && String(x.date).slice(0, 7) === kMonth).length;
+  const sent = S['costSent_' + kMonth];
+  $('kBody').innerHTML = `${brakZm.length || !autoN ? `<div class="card" style="border-color:var(--y);background:var(--ys)"><b>Brakuje danych za ten miesiąc:</b><ul style="margin:6px 0 0 18px">
+      ${brakZm.length ? `<li>zmienne części pensji: ${brakZm.map(p => esc(p.name)).join(', ')}</li>` : ''}${!autoN ? '<li>koszty aut (import z „Kosztów samochodowych”)</li>' : ''}</ul>
+      <p class="sm">Uzupełnij w „Wpisy miesiąca”. Rozliczenie liczy się na bieżąco z tego, co jest.</p></div>` : ''}
+    <h2>Rozliczenie – ${esc(monthTitle(kMonth))}</h2>
+    ${R.rows.length ? costTable(R.rows.map(r => Object.assign({ link: r.id !== C.KONS && !/^__/.test(r.id) }, r)), R.tot) : '<p class="mut">Brak danych w tym miesiącu.</p>'}
+    <p class="sm mut">Kliknij budowę, żeby zobaczyć ją w całości (wszystkie miesiące). Kwoty netto.</p>
+    <div class="row"><div><button class="pri" id="kMail">Wyślij mailem${sent ? ' ponownie' : ''}</button></div><div><button id="kPr">Drukuj</button></div></div>
+    <h3>Skąd te kwoty</h3>
+    <div class="card"><b>Praca</b>${R.det.praca.length ? `<div class="scroll"><table><tbody>${R.det.praca.map(x => `<tr><td>${esc(x.name)}</td><td class="n">stała ${C.zl(x.fix)}</td><td class="n">zmienna ${C.zl(x.vr)}</td><td class="n"><b>${C.zl(x.tot)}</b></td><td class="n">${Math.round(x.days * 10) / 10} dni</td></tr>`).join('')}</tbody></table></div>` : '<p class="mut sm">brak</p>'}
+      <b>Auta</b>${R.det.auta.length ? `<div class="scroll"><table><tbody>${R.det.auta.map(x => `<tr><td>${esc(x.car)}</td><td class="n">paliwo ${C.zl(x.fuel)}</td><td class="n">inne (1/12) ${C.zl(x.other)}</td><td class="n">polisy ${C.zl(x.ins)}</td><td class="n"><b>${C.zl(x.tot)}</b></td></tr>`).join('')}</tbody></table></div>` : '<p class="mut sm">brak</p>'}
+      <b>Koszty ogólne</b>${R.det.ogolne.length ? `<div class="scroll"><table><tbody>${R.det.ogolne.map(x => `<tr><td>${esc(x.name)}${x.once ? ' <span class="tag">jednorazowy</span>' : ''}</td><td class="n">${C.zl(x.amt)}</td><td class="sm">${x.split === 'heads' ? 'część na Konserwację wg liczby osób, reszta wg dni ekipy' : 'wg dni ekipy na budowach'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mut sm">brak</p>'}</div>`;
+  $('kBody').querySelectorAll('[data-ksite]').forEach(a => a.onclick = e => { e.preventDefault(); kSite = a.dataset.ksite; kView = 'bud'; rKoszty(); });
+  $('kMail').onclick = guard(async () => { $('kMail').textContent = 'Wysyłam…'; const r = await api({ action: 'costmail', admin: adminPw, month: kMonth }); S['costSent_' + kMonth] = '1'; toast('Wysłano na ' + r.to, 5000); $('kMail').textContent = 'Wyślij mailem ponownie'; });
+  $('kPr').onclick = () => { $('print').innerHTML = `<div class="pg land"><h2>Rozliczenie kosztów – ${esc(monthTitle(kMonth))}</h2>${costTable(R.rows, R.tot)}</div>`; setTimeout(() => window.print(), 100); };
+}
+function kEntryList(kind, title, hint, withSite, withTax) {
+  const list = D.koszty.filter(x => x.kind === kind && x.month === kMonth);
+  return `<h3>${title}</h3><p class="sm mut">${hint}</p>
+    ${list.length ? `<div class="scroll"><table><tbody>${list.map(x => `<tr><td>${withSite ? esc(x.target === C.KONS ? 'Konserwacja Oświecenia' : siteName(x.target)) + ' · ' : ''}${esc(x.name)}</td><td class="n">${C.zl(x.amount)}</td>${withTax ? `<td class="n">podatek ${C.zl(x.tax)}</td>` : ''}<td><button data-kdel="${esc(x.id)}">Usuń</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="mut sm">brak wpisów</p>'}
+    <div class="row" style="align-items:flex-end">${withSite ? `<div><label>Budowa</label><select data-kf="site" data-kk="${kind}"><option value="${C.KONS}">Konserwacja Oświecenia</option>${D.budowy.filter(b => b.grp !== 'kons').map(b => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')}</select></div>` : ''}
+      <div><label>Opis</label><input data-kf="name" data-kk="${kind}" placeholder="np. faktura nr…"></div><div><label>Kwota netto</label><input data-kf="amount" data-kk="${kind}" inputmode="decimal"></div>
+      ${withTax ? `<div><label>Podatek dochodowy</label><input data-kf="tax" data-kk="${kind}" inputmode="decimal"></div>` : ''}<div style="flex:0 0 auto"><button class="pri" data-kadd="${kind}">Dodaj</button></div></div>`;
+}
+function kWpisy() {
+  const emps = D.pracownicy.filter(p => Number(p.active) !== 0 && D.stale.some(x => x.kind === 'pensja' && x.target === p.id));
+  const zmOf = (p, n) => D.koszty.find(x => x.id === 'pz_' + kMonth + '_' + p.id + '_' + n);
+  const prevM = (() => { const [y, m] = ym(kMonth); const d = new Date(y, m - 2, 1); return d.getFullYear() + '-' + C.pad(d.getMonth() + 1); })();
+  const isK = p => C.jp(p.cfg).costTo === 'kons';
+  const autoAll = D.koszty.filter(x => x.kind === 'auto');
+  $('kBody').innerHTML = `<h3>Zmienne części pensji – ${esc(monthTitle(kMonth))}</h3>
+    <p class="sm mut">Pełny koszt firmy. Szara liczba w pustym polu to kwota z poprzedniego miesiąca. Wpisz 0, jeśli w tym miesiącu nie ma części zmiennej.</p>
+    ${emps.map(p => [1].concat(isK(p) ? [2] : []).map(n => { const v = zmOf(p, n), pv = D.koszty.find(x => x.id === 'pz_' + prevM + '_' + p.id + '_' + n);
+      return `<div class="row" style="align-items:center"><div style="flex:2 1 160px">${esc(p.name)}${isK(p) ? ` – zmienna ${n}` : ''}</div><div style="flex:1 1 120px"><input data-zm="${esc(p.id)}|${n}" inputmode="decimal" value="${v ? esc(String(v.amount).replace('.', ',')) : ''}" placeholder="${pv ? esc(String(pv.amount).replace('.', ',')) : '0'}"></div></div>`; }).join('')).join('')}
+    <div class="row"><div><button class="pri" id="kZmSave">Zapisz pensje</button></div></div>
+    <h3>Koszty aut – import z „Kosztów samochodowych”</h3>
+    <p class="sm mut">W „Kosztach samochodowych”: Statystyki → Wszystkie samochody, Wszystkie kategorie → Pobierz Excel (.xlsx). Tutaj wskaż ten plik. Import zastępuje wcześniej zaimportowane wpisy Opla i Forda (cała historia), więc możesz go powtarzać.</p>
+    <div class="row" style="align-items:center"><div><input type="file" id="kAuto" accept=".xlsx,.xls,.csv"></div></div>
+    <p class="sm">Zaimportowanych wpisów aut: <b>${autoAll.length}</b>${autoAll.length ? ` · w tym miesiącu: ${autoAll.filter(x => String(x.date).slice(0, 7) === kMonth).length}` : ''}</p>
+    ${kEntryList('ogolne', 'Koszty ogólne jednorazowe', 'Np. narzędzia, coś do biura – idą na budowy wg dni ekipy. Stałe miesięczne (księgowa, ZUS) są w „Koszty stałe”.', false, false)}
+    ${kEntryList('budowa', 'Materiały i koszty bezpośrednie budów', 'Faktury przypisane do konkretnej budowy (np. Eliot z literą budowy).', true, false)}
+    ${kEntryList('kons', 'Konserwacja Oświecenia – koszty zmienne', 'Koszty tylko Konserwacji (poza stałymi: internet, telefon, pomieszczenie).', false, false)}
+    ${kEntryList('przychod', 'Przychody', 'Faktura netto i podatek dochodowy od niej.', true, true)}`;
+  $('kZmSave').onclick = guard(async () => {
+    $('kZmSave').textContent = 'Zapisuję…';
+    for (const inp of $('kBody').querySelectorAll('[data-zm]')) {
+      const [emp, n] = inp.dataset.zm.split('|'), id = 'pz_' + kMonth + '_' + emp + '_' + n, v = String(inp.value).trim();
+      const old = D.koszty.find(x => x.id === id);
+      if (v === '') { if (old) await del('koszty', id); continue; }
+      if (old && Number(old.amount) === numIn(v)) continue;
+      await save('koszty', { id, month: kMonth, date: '', kind: 'pensja_zm', target: emp, name: 'Pensja – część zmienna ' + n, amount: numIn(v), tax: '', note: '', created: Date.now() });
+    }
+    toast('Zapisano pensje'); rKoszty();
+  });
+  $('kBody').querySelectorAll('[data-kadd]').forEach(b => b.onclick = guard(async () => {
+    const k = b.dataset.kadd, f = n => $('kBody').querySelector(`[data-kk="${k}"][data-kf="${n}"]`);
+    if (!numIn(f('amount').value)) return toast('Podaj kwotę');
+    await save('koszty', { id: 'k' + uid(), month: kMonth, date: '', kind: k, target: f('site') ? f('site').value : '', name: f('name').value.trim() || '(bez opisu)', amount: numIn(f('amount').value), tax: f('tax') ? numIn(f('tax').value) : '', note: '', created: Date.now() });
+    toast('Dodano'); rKoszty();
+  }));
+  $('kBody').querySelectorAll('[data-kdel]').forEach(b => b.onclick = guard(async () => { if (!confirmIn2(b)) return; await del('koszty', b.dataset.kdel); rKoszty(); }));
+  $('kAuto').onchange = guard(async () => {
+    const file = $('kAuto').files[0]; if (!file) return;
+    toast('Czytam plik…');
+    await loadXlsx();
+    const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+    const rules = carRules(), cars = Object.keys(rules), rows = [], found = [];
+    wb.SheetNames.forEach(sn => {
+      const car = cars.find(c => c.toLowerCase() === sn.toLowerCase().trim()); if (!car) return;
+      found.push(car);
+      XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true }).slice(1).forEach(r => {
+        const d = String(r[0] || '').trim(), m = d.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/); if (!m) return;
+        const iso = m[3] + '-' + C.pad(+m[2]) + '-' + C.pad(+m[1]);
+        const amt = typeof r[7] === 'number' ? r[7] : numIn(r[7]); if (!amt) return;
+        rows.push({ month: iso.slice(0, 7), date: iso, target: car, name: String(r[2] || 'Inne'), amount: amt, tax: '', note: [r[3], r[4], r[5] ? r[5] + ' l' : ''].filter(Boolean).join(' · ').slice(0, 200) });
+      });
+    });
+    if (!found.length) return toast('W pliku nie ma arkuszy „' + cars.join('”, „') + '”. Sprawdź, czy eksport był dla wszystkich samochodów.', 7000);
+    const r = await api({ action: 'importAuto', admin: adminPw, cars: found, rows });
+    D.koszty = D.koszty.filter(x => !(x.kind === 'auto' && found.includes(x.target))).concat(rows.map((x, i) => Object.assign({ id: 'au' + i, kind: 'auto' }, x)));
+    toast('Zaimportowano ' + r.n + ' wpisów (' + found.join(', ') + ')', 6000); rKoszty();
+  });
+}
+function confirmIn2(b) { if (b.dataset.c) return true; b.dataset.c = 1; b.textContent = 'Na pewno?'; return false; }
+function loadXlsx() {
+  if (window.XLSX) return Promise.resolve();
+  return new Promise((res, rej) => { const js = document.createElement('script'); js.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'; js.onload = res; js.onerror = () => rej(new Error('Brak internetu – nie wczytano czytnika Excela')); document.head.appendChild(js); });
+}
+function kKons() {
+  const Y = +kMonth.slice(0, 4), ctx = costCtx();
+  const rows = kMonths(Y + '-01', Y + '-12').map(m => { const r = C.costReport(m, ctx).rows.find(x => x.id === C.KONS) || {}; return Object.assign({ name: monthTitle(m) }, r, { name: monthTitle(m), id: m }); });
+  const pod = D.podjazdy.filter(x => String(x.date).slice(0, 4) === String(Y));
+  $('kBody').innerHTML = `<div class="row" style="align-items:center"><div style="flex:0 0 auto"><button id="kyP">‹ ${Y - 1}</button></div><h2 style="flex:1;text-align:center;margin:0">Konserwacja Oświecenia – ${Y}</h2><div style="flex:0 0 auto"><button id="kyN">${Y + 1} ›</button></div></div>
+    ${costTable(rows, sumRows(rows, 'Rok ' + Y), 'Miesiąc')}
+    <p class="sm mut">Praca = Andrzej + dni pomocy ekipy na budowach Konserwacji. Ogólne = część księgowej i ZUS wg liczby osób. Własne = internet, telefon, pomieszczenie i koszty zmienne Konserwacji. Podjazdy awaryjne w ${Y}: ${pod.length} (${zl(pod.reduce((a, x) => a + (Number(x.amount) || 0), 0))}).</p>
+    <div class="row"><div><button id="kKPr">Drukuj</button></div></div>`;
+  $('kyP').onclick = () => { kMonth = (Y - 1) + kMonth.slice(4); rKoszty(); }; $('kyN').onclick = () => { kMonth = (Y + 1) + kMonth.slice(4); rKoszty(); };
+  $('kKPr').onclick = () => { $('print').innerHTML = `<div class="pg land"><h2>Konserwacja Oświecenia – ${Y}</h2>${costTable(rows, sumRows(rows, 'Rok ' + Y), 'Miesiąc')}</div>`; setTimeout(() => window.print(), 100); };
+}
+function kBud() {
+  const sites = D.budowy.filter(b => b.grp !== 'kons');
+  if (!kSite && sites.length) kSite = sites[0].id;
+  const ctx = costCtx();
+  const ms = [].concat(D.odbicia.filter(o => o.site === kSite).map(o => C.ymd(new Date(Number(o.ts))).slice(0, 7)), D.koszty.filter(x => x.target === kSite).map(x => x.month)).filter(Boolean).sort();
+  const rows = ms.length ? kMonths(ms[0], ms[ms.length - 1]).map(m => { const r = C.costReport(m, ctx).rows.find(x => x.id === kSite); return r ? Object.assign({}, r, { name: monthTitle(m), id: m }) : null; }).filter(Boolean) : [];
+  $('kBody').innerHTML = `<div class="row"><div><label for="kS">Budowa</label><select id="kS">${sites.map(b => `<option value="${esc(b.id)}" ${b.id === kSite ? 'selected' : ''}>${esc(b.name)}${Number(b.active) === 0 ? ' (zakończona)' : ''}</option>`).join('')}</select></div></div>
+    ${rows.length ? costTable(rows, sumRows(rows, 'Razem – cała budowa'), 'Miesiąc') : '<p class="mut">Brak danych dla tej budowy.</p>'}
+    <div class="row"><div><button id="kBPr">Drukuj</button></div></div>`;
+  $('kS').onchange = () => { kSite = $('kS').value; rKoszty(); };
+  $('kBPr').onclick = () => { $('print').innerHTML = `<div class="pg land"><h2>Rozliczenie budowy – ${esc(siteName(kSite))}</h2>${costTable(rows, sumRows(rows, 'Razem – cała budowa'), 'Miesiąc')}</div>`; setTimeout(() => window.print(), 100); };
+}
+function kPod() {
+  const Y = +kMonth.slice(0, 4), rate = numIn(S.podjazdRate) || 200;
+  const list = D.podjazdy.filter(x => String(x.date).slice(0, 4) === String(Y)).sort((a, b) => (a.date + a.time) < (b.date + b.time) ? 1 : -1);
+  const byM = {}; list.forEach(x => { const m = String(x.date).slice(0, 7); (byM[m] = byM[m] || { n: 0, s: 0 }); byM[m].n++; byM[m].s += Number(x.amount) || 0; });
+  const who = ['Mateusz'].concat(D.pracownicy.filter(p => Number(p.active) !== 0).map(p => p.name));
+  $('kBody').innerHTML = `<div class="row" style="align-items:center"><div style="flex:0 0 auto"><button id="kpP">‹ ${Y - 1}</button></div><h2 style="flex:1;text-align:center;margin:0">Podjazdy awaryjne – ${Y}</h2><div style="flex:0 0 auto"><button id="kpN">${Y + 1} ›</button></div></div>
+    <div class="card"><b>Nowy podjazd</b><div class="row"><div><label for="pdD">Data</label><input id="pdD" type="date" value="${C.ymd(new Date())}"></div><div><label for="pdT">Godzina (ok.)</label><input id="pdT" type="time"></div></div>
+      <div class="row"><div><label for="pdW">Kto jechał</label><select id="pdW">${who.map(w => `<option>${esc(w)}</option>`).join('')}</select></div><div><label for="pdA">Kwota netto</label><input id="pdA" inputmode="decimal" value="${String(rate).replace('.', ',')}"></div></div>
+      <label for="pdN">Notatka (adres, co się stało)</label><input id="pdN">
+      <div class="row" style="margin-top:8px"><div><button class="pri" id="pdOk">Dodaj podjazd</button></div></div></div>
+    <h3>Podsumowanie ${Y}: ${list.length} podjazdów · ${zl(list.reduce((a, x) => a + (Number(x.amount) || 0), 0))}</h3>
+    <div class="scroll"><table><tbody>${kMonths(Y + '-01', Y + '-12').filter(m => byM[m]).map(m => `<tr><td>${esc(monthTitle(m))}</td><td class="n">${byM[m].n}</td><td class="n">${zl(byM[m].s)}</td></tr>`).join('') || '<tr><td class="mut">brak</td></tr>'}</tbody></table></div>
+    <h3>Lista</h3>${list.length ? `<div class="scroll"><table><tbody>${list.map(x => `<tr><td class="nowrap">${dmy(x.date)} ${esc(x.time || '')}</td><td>${esc(x.who)}</td><td>${esc(x.note || '')}</td><td class="n">${zl(x.amount)}</td><td><button data-pdel="${esc(x.id)}">Usuń</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="mut">brak</p>'}`;
+  $('kpP').onclick = () => { kMonth = (Y - 1) + kMonth.slice(4); rKoszty(); }; $('kpN').onclick = () => { kMonth = (Y + 1) + kMonth.slice(4); rKoszty(); };
+  $('pdOk').onclick = guard(async () => {
+    if (!$('pdD').value) return toast('Podaj datę');
+    await save('podjazdy', { id: 'pd' + uid(), date: $('pdD').value, time: $('pdT').value, who: $('pdW').value, note: $('pdN').value.trim(), amount: numIn($('pdA').value) || rate });
+    toast('Dodano podjazd'); rKoszty();
+  });
+  $('kBody').querySelectorAll('[data-pdel]').forEach(b => b.onclick = guard(async () => { if (!confirmIn2(b)) return; await del('podjazdy', b.dataset.pdel); rKoszty(); }));
+}
+function kStale() {
+  const KIND = { pensja: 'Pensje – części stałe', ogolne: 'Koszty ogólne firmy (miesięcznie)', kons: 'Konserwacja Oświecenia – koszty stałe' };
+  const rules = carRules();
+  $('kBody').innerHTML = Object.keys(KIND).map(k => `<h3>${KIND[k]}</h3>${(D.stale.filter(x => x.kind === k)).map(x => `<div class="card"><div class="row" style="align-items:center"><div style="flex:3 1 200px"><b>${esc(k === 'pensja' ? empName(x.target) : x.name)}</b>${Number(x.active) === 0 ? ' <span class="tag">wyłączone</span>' : ''}
+      ${k === 'ogolne' ? `<div class="sm mut">${x.split === 'heads' ? 'część na Konserwację wg liczby osób, reszta na budowy wg dni' : 'na budowy wg dni ekipy'}</div>` : ''}</div><div style="flex:1 1 100px;text-align:right"><b>${zl(x.amount)}</b></div><div style="flex:0 0 auto"><button data-st="${esc(x.id)}">Edytuj</button></div></div></div>`).join('') || '<p class="mut sm">brak</p>'}
+      <div class="row"><div><button data-stadd="${k}">+ Dodaj</button></div></div>`).join('') +
+    `<h3>Samochody w rozliczeniu</h3><p class="sm mut">Koszty auta idą na budowy wg dni kierowcy (gdy go nie ma w danym miesiącu – wg dni ekipy) albo wg dni całej ekipy.</p>
+    ${Object.keys(rules).map(car => `<div class="row" style="align-items:center"><div style="flex:2 1 140px"><b>${esc(car)}</b></div><div style="flex:2 1 160px"><select data-car="${esc(car)}"><option value="crew">cała ekipa</option>${D.pracownicy.filter(p => Number(p.active) !== 0).map(p => `<option value="${esc(p.id)}" ${rules[car].driver === p.id ? 'selected' : ''}>kierowca: ${esc(p.name)}</option>`).join('')}</select></div></div>`).join('')}
+    <div class="row"><div><button id="kCarSave">Zapisz samochody</button></div></div>
+    <h3>Podjazd awaryjny – stawka</h3><div class="row"><div><input id="kRate" inputmode="decimal" value="${esc(String(S.podjazdRate || 200).replace('.', ','))}"></div><div><button id="kRateSave">Zapisz</button></div></div>`;
+  $('kBody').querySelectorAll('[data-st]').forEach(b => b.onclick = () => staleForm(Object.assign({}, D.stale.find(x => x.id === b.dataset.st))));
+  $('kBody').querySelectorAll('[data-stadd]').forEach(b => b.onclick = () => staleForm({ id: 'st' + uid(), kind: b.dataset.stadd, target: '', name: '', amount: '', split: b.dataset.stadd === 'ogolne' ? 'days' : '', active: 1 }, true));
+  $('kCarSave').onclick = guard(async () => { const r = {}; $('kBody').querySelectorAll('[data-car]').forEach(s => { r[s.dataset.car] = { driver: s.value }; }); await save('ustawienia', { id: 'carRules', value: JSON.stringify(r) }); S.carRules = JSON.stringify(r); toast('Zapisano'); });
+  $('kRateSave').onclick = guard(async () => { const v = String(numIn($('kRate').value) || 200); await save('ustawienia', { id: 'podjazdRate', value: v }); S.podjazdRate = v; toast('Zapisano stawkę'); });
+}
+function staleForm(x, isNew) {
+  modal(`<h2>${isNew ? 'Nowy koszt stały' : 'Koszt stały'}</h2>
+    ${x.kind === 'pensja' ? `<label for="sE">Pracownik</label><select id="sE">${empOptions(x.target, false)}</select>` : `<label for="sN">Nazwa</label><input id="sN" value="${esc(x.name)}">`}
+    <label for="sA">Kwota miesięcznie (netto / pełny koszt firmy)</label><input id="sA" inputmode="decimal" value="${esc(String(x.amount).replace('.', ','))}">
+    ${x.kind === 'ogolne' ? `<label for="sP">Podział</label><select id="sP"><option value="days" ${x.split !== 'heads' ? 'selected' : ''}>na budowy wg dni ekipy</option><option value="heads" ${x.split === 'heads' ? 'selected' : ''}>część na Konserwację wg liczby osób (np. księgowa, ZUS)</option></select>` : ''}
+    <label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input id="sAc" type="checkbox" style="width:22px;min-height:22px" ${Number(x.active) !== 0 ? 'checked' : ''}> Liczy się</label>
+    <div class="row" style="margin-top:16px">${isNew ? '' : '<button class="dan" id="sDel">Usuń</button>'}<button id="sCan">Anuluj</button><button class="pri" id="sOk">Zapisz</button></div>`);
+  clearTimeout(modTimer); $('mod').onclick = null;
+  $('sCan').onclick = closeMod;
+  if ($('sDel')) $('sDel').onclick = guard(async () => { if (!confirmIn('sDel')) return; await del('stale', x.id); closeMod(); rKoszty(); });
+  $('sOk').onclick = guard(async () => {
+    if (!numIn($('sA').value)) return toast('Podaj kwotę');
+    Object.assign(x, { amount: numIn($('sA').value), active: $('sAc').checked ? 1 : 0 });
+    if ($('sE')) { x.target = $('sE').value; x.name = 'Pensja – część stała'; } else { if (!$('sN').value.trim()) return toast('Podaj nazwę'); x.name = $('sN').value.trim(); }
+    if ($('sP')) x.split = $('sP').value;
+    await save('stale', x); closeMod(); rKoszty(); toast('Zapisano');
+  });
+}
+
+/* nieobecności na najbliższe dni: tygodnie jako mini-kalendarz (pn–nd), wiersz = osoba */
+function absWeeks(list, from, to) {
+  const wkS = k => { const d = C.parseYmd(k); return C.ymd(C.addDays(d, -((d.getDay() + 6) % 7))); };
+  const curW = wkS(from), nextW = C.ymd(C.addDays(C.parseYmd(curW), 7));
+  const DL = ['pn', 'wt', 'śr', 'cz', 'pt', 'sb', 'nd'];
+  let html = '';
+  for (let w = curW; w <= to; w = C.ymd(C.addDays(C.parseYmd(w), 7))) {
+    const days = [0, 1, 2, 3, 4, 5, 6].map(i => { const d = C.addDays(C.parseYmd(w), i), k = C.ymd(d); return { k, d, work: C.isWorkday(d), hol: C.holidayName(k), past: k < from }; });
+    const on = (l, x) => l.from <= x.k && l.to >= x.k && (x.work || l.type === 'l4');
+    const emps = [...new Set(list.filter(l => days.some(x => on(l, x))).map(l => l.emp))].sort((a, b) => empName(a).localeCompare(empName(b)));
+    if (!emps.length) continue;
+    const cnt = days.map(x => list.filter(l => on(l, x)).length);
+    const label = w === curW ? 'Ten tydzień' : w === nextW ? 'Przyszły tydzień' : 'Tydzień';
+    const bg = x => x.hol ? '#f2c4c4' : !x.work ? '#e4e4e4' : '';
+    html += `<div class="card" style="padding:10px 12px"><div style="margin-bottom:6px"><b>${label}</b> · <span class="sm">${dmy(w)} – ${dmy(days[6].k)}</span></div>
+      <div class="scroll"><table class="absw"><thead><tr><th></th>${days.map((x, i) => `<th style="${bg(x) ? 'background:' + bg(x) : ''}${x.k === from ? ';outline:2px solid var(--b);outline-offset:-2px' : ''}">${DL[i]}<br><b>${Number(x.k.slice(8))}</b></th>`).join('')}</tr></thead><tbody>
+      ${emps.map(e => `<tr><td class="nm">${esc(empName(e))}</td>${days.map(x => { const l = list.find(l => l.emp === e && on(l, x)); const t = l ? (C.LEAVE[l.type] || {}) : null;
+        return `<td style="${l ? 'background:' + (LV_COL[l.type] || '#a9cbef') : bg(x) ? 'background:' + bg(x) : ''}${x.past ? ';opacity:.45' : ''}" ${l ? `title="${esc(t.n || l.type)}: ${dmy(l.from)}${l.to !== l.from ? ' – ' + dmy(l.to) : ''}"` : ''}>${l ? `<b>${esc(t.c || l.type)}</b>` : ''}</td>`; }).join('')}</tr>`).join('')}
+      ${cnt.some(c => c >= 2) ? `<tr><td class="nm mut sm">nieobecnych</td>${cnt.map(c => `<td class="sm" style="${c >= 2 ? 'background:#ffe08a;font-weight:700' : 'color:#999'}">${c || ''}</td>`).join('')}</tr>` : ''}
+      </tbody></table></div></div>`;
+  }
+  const used = [...new Set(list.map(l => l.type))];
+  return html + `<p class="sm mut">${used.map(t => `<span class="lchip" style="background:${LV_COL[t] || '#a9cbef'};min-width:0;padding:1px 6px">${esc((C.LEAVE[t] || {}).c || t)}</span> ${esc(((C.LEAVE[t] || {}).n || t).toLowerCase())}`).join(' &nbsp; ')} &nbsp; · szare – weekend, czerwone – święto, żółte – 2+ osoby nieobecne. Najedź / przytrzymaj kratkę, żeby zobaczyć cały okres.</p>`;
+}
 
 /* ---- Plan urlopów na cały rok ---- */
 const LV_COL = { wyp: '#9fd39f', naz: '#f4bf73', l4: '#ec9a9a', oko: '#c3b8e6', bezp: '#d6d0c4', inne: '#d6d0c4' };
@@ -743,6 +1014,12 @@ function rYearPlan(Y) {
 }
 
 /* ---- Urlopy ---- */
+let urlSec = '';
+function segBar(items, cur) { return `<div class="seg" role="tablist">${items.map(([k, n]) => `<button role="tab" data-seg="${k}" class="${k === cur ? 'on' : ''}">${n}</button>`).join('')}</div>`; }
+function segWire(cur, set) {
+  const apply = v => { $('pm').querySelectorAll('[data-sec]').forEach(d => d.classList.toggle('hide', d.dataset.sec !== v)); $('pm').querySelectorAll('[data-seg]').forEach(b => b.classList.toggle('on', b.dataset.seg === v)); };
+  apply(cur); $('pm').querySelectorAll('[data-seg]').forEach(b => b.onclick = () => { set(b.dataset.seg); apply(b.dataset.seg); });
+}
 function rUrl() {
   const [y, m] = ym(calMonth);
   const first = new Date(y, m - 1, 1), days = new Date(y, m, 0).getDate();
@@ -767,21 +1044,27 @@ function rUrl() {
   const needYears = [curY].concat(new Date().getMonth() === 11 || yr > curY ? [curY + 1] : []).filter(Y => activeEmps().some(p => !C.yearConfirmed(p, Y)));
   const list = D.urlopy.filter(l => String(l.from).slice(0, 4) === String(yr) || String(l.to).slice(0, 4) === String(yr)).sort((a, b) => a.from < b.from ? -1 : 1);
   const pend = D.urlopy.filter(l => l.status === 'wniosek').sort((a, b) => a.from < b.from ? -1 : 1);
-  $('pm').innerHTML = `${pend.length ? `<h2>Wnioski do rozpatrzenia (${pend.length})</h2>${pend.map(l => { const p = D.pracownicy.find(x => x.id === l.emp) || {}; const al = (l.type === 'wyp' || l.type === 'naz') ? C.allocate(p, D.urlopy, l) : null; return `<div class="card" style="border-color:var(--y)"><b>${esc(empName(l.emp))}</b> – ${esc(C.LEAVE[l.type] ? C.LEAVE[l.type].n : l.type)}<div>${dmy(l.from)}${l.to !== l.from ? ' – ' + dmy(l.to) : ''} · <b>${esc(l.days)} dni</b></div>${l.note ? `<div class="sm mut">„${esc(l.note)}”</div>` : ''}${al ? `<div class="sm">Po akceptacji zostanie: <b style="color:${al.left < 0 ? 'var(--r)' : 'inherit'}">${al.left}</b> dni (${al.map(a => a.days + ' – ' + a.pool).join(', ')})</div>` : ''}
+  if (!urlSec) urlSec = pend.length ? 'wnioski' : 'kal';
+  $('pm').innerHTML = `${segBar([['wnioski', 'Wnioski' + (pend.length ? ' (' + pend.length + ')' : '')], ['kal', 'Kalendarz'], ['stan', 'Stan i limity'], ['wpisy', 'Wpisy ' + yr], ['swieta', 'Święta']], urlSec)}<div data-sec="wnioski">${pend.length ? `<h2>Wnioski do rozpatrzenia (${pend.length})</h2>${pend.map(l => { const p = D.pracownicy.find(x => x.id === l.emp) || {}; const al = (l.type === 'wyp' || l.type === 'naz') ? C.allocate(p, D.urlopy, l) : null; return `<div class="card" style="border-color:var(--y)"><b>${esc(empName(l.emp))}</b> – ${esc(C.LEAVE[l.type] ? C.LEAVE[l.type].n : l.type)}<div>${dmy(l.from)}${l.to !== l.from ? ' – ' + dmy(l.to) : ''} · <b>${esc(l.days)} dni</b></div>${l.note ? `<div class="sm mut">„${esc(l.note)}”</div>` : ''}${al ? `<div class="sm">Po akceptacji zostanie: <b style="color:${al.left < 0 ? 'var(--r)' : 'inherit'}">${al.left}</b> dni (${al.map(a => a.days + ' – ' + a.pool).join(', ')})</div>` : ''}
       <div class="row" style="margin-top:8px"><button class="pri" data-acc="${esc(l.id)}">Akceptuj</button><button class="dan" data-rej="${esc(l.id)}">Odrzuć</button></div></div>`; }).join('')}` : ''}
     ${needYears.map(Y => `<div class="card" style="border-color:var(--y);background:var(--ys)"><b>Potwierdź limity urlopów na ${Y}</b><p class="sm">Sprawdź, czy wymiar urlopu (20/26 dni) i inne limity są dalej aktualne. Niewykorzystany urlop przejdzie automatycznie jako zaległy.</p><button class="pri" data-cy="${Y}">Sprawdź i potwierdź ${Y}</button></div>`).join('')}
+    ${!pend.length && !needYears.length ? '<p class="mut">Brak wniosków do rozpatrzenia.</p>' : ''}</div><div data-sec="kal">
     <div class="row" style="align-items:center"><div style="flex:0 0 auto"><button id="cPrev" aria-label="Poprzedni miesiąc">‹</button></div><h2 style="margin:0;flex:1;text-align:center">${esc(monthTitle(calMonth))}</h2><div style="flex:0 0 auto"><button id="cNext" aria-label="Następny miesiąc">›</button></div></div>
     <p class="sm mut">Dotknij dnia, żeby dodać urlop. Czerwone – święta ustawowe, szare – weekend, przerywana ramka „?” – wniosek czeka na akceptację. Wymiar w tym miesiącu: ${C.monthNorm(y, m).hours} h.</p>
     <div class="cal">${cells}</div>
     <div class="row" style="margin-top:12px"><div><button class="pri" id="lAdd">+ Dodaj urlop / nieobecność</button></div><div><button id="yPlan">Plan urlopów – cały rok ${yr}</button></div></div>
+    </div><div data-sec="stan">
     <h3>Stan urlopów ${yr}</h3>
     <div class="scroll"><table><thead><tr><th>Pracownik</th><th class="n">Przysł. ${yr}</th><th class="n">Zaległy</th><th class="n">Wykorz.</th><th class="n">Zaplan.</th><th class="n">Zostało</th><th class="n">Na żąd.</th>${custom.filter(t => t.lim).map(t => `<th class="n">${esc(t.c)}</th>`).join('')}</tr></thead><tbody>${bal}</tbody></table></div>
     <p class="sm mut"><b>Każdy wpisany (zatwierdzony) urlop od razu pomniejsza „Zostało”</b> – także ten w przyszłości. „Wykorz.” to dni już za nami, „Zaplan.” – wpisane na kolejne dni. Urlop wypoczynkowy i na żądanie są odliczane najpierw z zaległego (z poprzednich lat), potem z bieżącego roku. Zaległy urlop trzeba wykorzystać do 30 września. Przy umowie na czas określony wymiar liczony jest proporcjonalnie do końca umowy (niepełny miesiąc = pełny, zaokrąglenie w górę).</p>
     <div class="row"><button data-cy="${yr}">Limity ${yr}</button><button id="tEdit">Rodzaje urlopów</button></div>
+    </div><div data-sec="wpisy">
     <h3>Wpisy ${yr}</h3>
     ${list.length ? `<div class="scroll"><table><tbody>${list.map(l => `<tr><td class="nowrap">${dmy(l.from)}${l.to !== l.from ? ' – ' + dmy(l.to) : ''}</td><td>${esc(empName(l.emp))}</td><td>${esc(C.LEAVE[l.type] ? C.LEAVE[l.type].n : l.type)} ${l.status ? stTag(l) : ''}${l.note ? `<div class="sm mut">${esc(l.note)}</div>` : ''}${l.reply ? `<div class="sm mut">Odp.: ${esc(l.reply)}</div>` : ''}</td><td class="n">${esc(l.days)} dni</td><td><button data-l="${esc(l.id)}">Edytuj</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="mut">Brak wpisów.</p>'}
+    </div><div data-sec="swieta">
     <h3>Święta ustawowe ${yr}</h3>
-    <div class="scroll"><table><tbody>${hols.map(([k, n]) => `<tr><td class="nowrap">${dmy(k)}</td><td>${DOW[C.parseYmd(k).getDay()]}</td><td>${esc(n)}</td></tr>`).join('')}</tbody></table></div>`;
+    <div class="scroll"><table><tbody>${hols.map(([k, n]) => `<tr><td class="nowrap">${dmy(k)}</td><td>${DOW[C.parseYmd(k).getDay()]}</td><td>${esc(n)}</td></tr>`).join('')}</tbody></table></div></div>`;
+  segWire(urlSec, v => { urlSec = v; });
   const mv = n => { const d = new Date(y, m - 1 + n, 1); calMonth = d.getFullYear() + '-' + C.pad(d.getMonth() + 1); rUrl(); };
   $('cPrev').onclick = () => mv(-1); $('cNext').onclick = () => mv(1);
   $('lAdd').onclick = () => leaveForm({ id: 'u' + uid(), emp: (activeEmps()[0] || {}).id, type: 'wyp', from: today, to: today, note: '' }, true);
@@ -928,20 +1211,54 @@ function leaveForm(l, isNew) {
 }
 
 /* ---- Odbicia ---- */
+let odbView = 'tyg';
 function rOdb() {
   const [y, m] = ym(selMonth);
-  const list = D.odbicia.filter(o => { const d = new Date(o.ts); return d.getFullYear() === y && d.getMonth() + 1 === m && (!selEmp || o.emp === selEmp); }).sort((a, b) => b.ts - a.ts);
-  $('pm').innerHTML = `<div class="row"><div><label for="oM">Miesiąc</label><input type="month" id="oM" value="${selMonth}"></div>
+  const list = D.odbicia.filter(o => { const d = new Date(Number(o.ts)); return d.getFullYear() === y && d.getMonth() + 1 === m && (!selEmp || o.emp === selEmp); }).sort((a, b) => b.ts - a.ts);
+  const top = `<div class="row"><div><label for="oM">Miesiąc</label><input type="month" id="oM" value="${selMonth}"></div>
     <div><label for="oE">Pracownik</label><select id="oE">${empOptions(selEmp, true)}</select></div>
     <div><button class="pri" id="oAdd">+ Dopisz odbicie</button></div></div>
-    <p class="sm mut">Jeśli ktoś zapomniał się odbić, dopisz odbicie ręcznie z uwagą – w ewidencji będzie oznaczone jako „ręcznie (szef)”.</p>
-    ${list.length ? `<div class="scroll"><table><thead><tr><th>Data</th><th>Godz.</th><th>Pracownik</th><th>Typ</th><th>Budowa</th><th></th></tr></thead><tbody>${list.map(o => `<tr><td class="nowrap">${dmy(C.ymd(new Date(o.ts)))} ${DOW[new Date(o.ts).getDay()]}</td><td class="nowrap">${hm(o.ts)}</td><td>${esc(empName(o.emp))}</td><td>${o.type === 'in' ? 'wejście' : 'wyjście'}</td>
+    <div class="row" style="gap:6px"><div style="flex:0 0 auto"><button id="oV1" class="${odbView === 'tyg' ? 'pri' : ''}">Tygodnie i dni</button></div><div style="flex:0 0 auto"><button id="oV2" class="${odbView === 'lista' ? 'pri' : ''}">Lista odbić</button></div></div>
+    <p class="sm mut">Kliknij godzinę, żeby ją poprawić. Jeśli ktoś zapomniał się odbić, dopisz odbicie ręcznie z uwagą – w ewidencji będzie oznaczone jako „ręcznie (szef)”.</p>`;
+  let body = '';
+  if (!list.length) body = '<p class="mut">Brak odbić w tym okresie.</p>';
+  else if (odbView === 'lista') {
+    body = `<div class="scroll"><table><thead><tr><th>Data</th><th>Godz.</th><th>Pracownik</th><th>Typ</th><th>Budowa</th><th></th></tr></thead><tbody>${list.map(o => `<tr><td class="nowrap">${dmy(C.ymd(new Date(Number(o.ts))))} ${DOW[new Date(Number(o.ts)).getDay()]}</td><td class="nowrap">${hm(o.ts)}</td><td>${esc(empName(o.emp))}</td><td>${o.type === 'in' ? 'wejście' : 'wyjście'}</td>
       <td>${esc(siteName(o.site))} ${modeTag(o)}${o.note ? `<div class="sm mut">${esc(o.note)}</div>` : ''}${o.lat !== '' && o.lat != null ? ` <a class="sm" href="https://www.google.com/maps?q=${encodeURIComponent(o.lat + ',' + o.lng)}" target="_blank" rel="noopener">mapa</a>` : ''}</td>
-      <td><button data-o="${esc(o.id)}">Edytuj</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="mut">Brak odbić w tym okresie.</p>'}`;
+      <td><button data-o="${esc(o.id)}">Edytuj</button></td></tr>`).join('')}</tbody></table></div>`;
+  } else {
+    // sesje (wejście–wyjście) pracownika w dniu, pogrupowane: tydzień → dzień → osoba
+    const byEmp = {};
+    list.forEach(o => { (byEmp[o.emp] = byEmp[o.emp] || []).push(Object.assign({}, o, { ts: Number(o.ts) })); });
+    const days = {};
+    Object.keys(byEmp).forEach(emp => C.sessions(byEmp[emp], Date.now(), 0, null).forEach(se => {
+      const d = days[se.day] = days[se.day] || {}; (d[emp] = d[emp] || []).push(se);
+    }));
+    const weekStart = k => { const d = C.parseYmd(k), w = (d.getDay() + 6) % 7; return C.ymd(C.addDays(d, -w)); };
+    const weeks = {};
+    Object.keys(days).forEach(k => { (weeks[weekStart(k)] = weeks[weekStart(k)] || []).push(k); });
+    const isoWeek = k => { const d = C.parseYmd(k); const t = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 3 - (d.getDay() + 6) % 7); const w1 = new Date(t.getFullYear(), 0, 4); return 1 + Math.round(((t - w1) / 864e5 - 3 + (w1.getDay() + 6) % 7) / 7); };
+    const curW = weekStart(C.ymd(new Date()));
+    const chip = o => o ? `<button class="tchip" data-o="${esc(o.id)}" title="${o.type === 'in' ? 'wejście' : 'wyjście'} – kliknij, żeby poprawić">${hm(o.ts)}</button>` : '<span class="tag r">brak</span>';
+    const flags = se => [se.in && se.in.src === 'admin' || se.out && se.out.src === 'admin' ? '<span class="tag y">ręcznie</span>' : '', se.auto ? '<span class="tag y">zakończono automatycznie</span>' : '',
+      se.in && se.in.siteMode === 'reka' && Number(se.in.dist) > 0 ? '<span class="tag r">poza budową</span>' : '', se.in && se.in.siteMode === 'stale' ? '<span class="tag g">komputer</span>' : '', se.active ? '<span class="tag g">w pracy</span>' : ''].join(' ');
+    body = Object.keys(weeks).sort().reverse().map(w => {
+      const wEnd = C.ymd(C.addDays(C.parseYmd(w), 6)), dl = weeks[w].sort().reverse();
+      const ppl = new Set(); dl.forEach(k => Object.keys(days[k]).forEach(e => ppl.add(e)));
+      return `<details class="wk" ${w === curW || w === Object.keys(weeks).sort().reverse()[0] ? 'open' : ''}><summary><b>Tydzień ${isoWeek(w)}</b> · ${dmy(w)} – ${dmy(wEnd)} <span class="mut sm">· ${dl.length} dni z odbiciami</span></summary>
+        ${dl.map(k => { const dd = C.parseYmd(k), hol = C.holidayName(k);
+          return `<div class="dayb"><div class="dayh"><b>${DOW[dd.getDay()]} ${dmy(k)}</b>${hol ? ` <span class="tag r">${esc(hol)}</span>` : !C.isWorkday(dd) ? ' <span class="tag">weekend</span>' : ''} <span class="mut sm">· ${Object.keys(days[k]).length} os.</span></div>
+          ${Object.keys(days[k]).sort((a, b) => empName(a).localeCompare(empName(b))).map(e => days[k][e].map(se => `<div class="sess"><div class="sn">${esc(empName(e))}</div>
+            <div class="st">${chip(se.in)} → ${chip(se.out)}${se.hours ? ` <span class="mut sm">${C.fmtH(se.hours)}</span>` : ''}</div>
+            <div class="ss">${esc(siteName(se.site))} ${flags(se)}${[se.in, se.out].filter(x => x && x.note).map(x => `<div class="sm mut">${esc(x.note)}</div>`).join('')}</div></div>`).join('')).join('')}</div>`; }).join('')}</details>`;
+    }).join('');
+  }
+  $('pm').innerHTML = top + body;
   $('oM').onchange = e => { selMonth = e.target.value || selMonth; rOdb(); };
   $('oE').onchange = e => { selEmp = e.target.value; rOdb(); };
+  $('oV1').onclick = () => { odbView = 'tyg'; rOdb(); }; $('oV2').onclick = () => { odbView = 'lista'; rOdb(); };
   $('oAdd').onclick = () => punchForm({ id: 'r' + uid(), ts: Date.now(), emp: selEmp || (activeEmps()[0] || {}).id, type: 'in', card: '', lat: '', lng: '', acc: '', site: '', siteMode: 'reka', src: 'admin', note: '' }, true);
-  $('pm').querySelectorAll('button[data-o]').forEach(b => b.onclick = () => punchForm(Object.assign({}, D.odbicia.find(o => o.id === b.dataset.o))));
+  $('pm').querySelectorAll('[data-o]').forEach(b => b.onclick = () => punchForm(Object.assign({}, D.odbicia.find(o => o.id === b.dataset.o))));
 }
 function punchForm(o, isNew) {
   const d = new Date(o.ts);
@@ -1017,9 +1334,9 @@ async function rMapa() {
 /* ---- Pracownicy ---- */
 function rPrac() {
   $('pm').innerHTML = `<h2>Pracownicy</h2><div class="row"><div><button class="pri" id="pAdd">+ Dodaj pracownika</button></div><div><button id="pSms">✉ Wyślij SMS</button></div></div>
-    ${D.pracownicy.map(p => { const cards = String(p.cards || '').split(/\s+/).filter(Boolean); return `<div class="card"><div class="row" style="align-items:center"><div style="flex:3 1 220px"><b>${esc(p.name)}</b> ${Number(p.active) === 0 ? '<span class="tag">nieaktywny</span>' : ''}
+    ${D.pracownicy.map(p => { const cards = String(p.cards || '').split(/\s+/).filter(Boolean); return `<div class="card"><div class="row" style="align-items:center"><div style="flex:3 1 220px"><div class="who">${av(p.name)}<b>${esc(p.name)}</b></div> ${Number(p.active) === 0 ? '<span class="tag">nieaktywny</span>' : ''}
       <div class="sm">${p.pin ? '<span class="tag g">PIN ustawiony</span>' : '<span class="tag r">brak PIN-u</span>'} ${cards.length ? `<span class="tag g">kart: ${cards.length}</span>` : '<span class="tag r">brak karty</span>'} ${Number(p.fails) >= 3 ? ` <span class="tag r">konto zablokowane</span> <button data-unl="${esc(p.id)}" style="min-height:32px;padding:2px 10px">Odblokuj</button>` : ''}${contractTag(p)} ${p.phone ? '' : ' <span class="tag">brak telefonu</span>'} <span class="mut">urlop ${esc(C.limitsFor(p, new Date().getFullYear()).wyp)} dni${Number(p.rate) ? ' · ' + esc(p.rate) + ' zł/h' : ''}</span></div>
-      ${C.empSettings(p, S).own || C.empSettings(p, S).quiet ? `<div class="sm"><span class="tag">start ${esc(C.empSettings(p, S).start)}</span> <span class="tag">${esc(String(C.empSettings(p, S).round)[0] === 'h' ? '±' + String(C.empSettings(p, S).round).slice(1) + ' min' : C.empSettings(p, S).round ? 'co ' + C.empSettings(p, S).round + ' min' : 'bez zaokr.')}</span>${C.empSettings(p, S).quiet ? ' <span class="tag">bez ostrzeżeń</span>' : ''}</div>` : ''}
+      ${C.empSettings(p, S).own || C.empSettings(p, S).quiet ? `<div class="sm">${C.empSettings(p, S).quiet ? '<span class="tag">wejście + 8 h</span> ' : `<span class="tag">start ${esc(C.empSettings(p, S).start)}</span> `}<span class="tag">${esc(String(C.empSettings(p, S).round)[0] === 'h' ? '±' + String(C.empSettings(p, S).round).slice(1) + ' min' : C.empSettings(p, S).round ? 'co ' + C.empSettings(p, S).round + ' min' : 'bez zaokr.')}</span>${C.empSettings(p, S).quiet ? ' <span class="tag">bez ostrzeżeń</span>' : ''}</div>` : ''}
       ${docsOf(p).length ? `<div class="sm">${docsOf(p).map(d => { const l = d.d ? daysLeft(d.d) : null; return `<span class="tag ${l === null ? '' : l < 0 ? 'r' : l <= 30 ? 'y' : 'g'}">${esc(d.n)}${d.d ? ' do ' + dmy(d.d) : ''}</span>`; }).join(' ')}</div>` : ''}</div>
       <div style="flex:0 0 auto"><button data-p="${esc(p.id)}">Edytuj</button></div></div></div>`; }).join('')}`;
   $('pSms').onclick = smsForm;
@@ -1086,7 +1403,7 @@ function empForm(p, isNew) {
     <p class="sm mut">Puste = tak jak w Ustawieniach dla wszystkich (${esc(S.start || '07:00')}, ${esc(roundLabel(roundMin()))}).</p>
     <div class="row"><div><label for="eSt">Rozpoczęcie pracy</label><input id="eSt" type="time" value="${esc(C.jp(p.cfg).start || '')}"></div>
     <div><label for="eRo">Zaokrąglanie</label><select id="eRo"><option value="">jak dla wszystkich</option>${[['h15', 'do pełnej godziny ±15 min'], ['h30', 'do pełnej godziny ±30 min'], [0, 'bez zaokrąglania']].map(([v, n]) => `<option value="${v}" ${C.jp(p.cfg).round != null && C.jp(p.cfg).round !== '' && String(C.jp(p.cfg).round) === String(v) ? 'selected' : ''}>${n}</option>`).join('')}</select></div></div>
-    <label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input id="eQ" type="checkbox" style="width:22px;min-height:22px" ${C.empSettings(p).quiet ? 'checked' : ''}> Godziny obojętne – bez ostrzeżeń o spóźnieniach i automatycznym zakończeniu dnia (np. biuro)</label>
+    <label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input id="eQ" type="checkbox" style="width:22px;min-height:22px" ${C.empSettings(p).quiet ? 'checked' : ''}> Godzina obojętna – dzień liczy się od odbicia wejścia przez 8 h (koniec automatyczny), bez ostrzeżeń o spóźnieniach (np. biuro)</label>
     <div class="row">
     <div><label for="eR">Stawka (zł/h, do kosztów budów)</label><input id="eR" type="number" inputmode="decimal" step="0.01" value="${esc(p.rate || '')}"></div></div>
     <label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input id="eA" type="checkbox" style="width:22px;min-height:22px" ${Number(p.active) !== 0 ? 'checked' : ''}> Pracownik aktywny (może się odbijać)</label>
@@ -1195,6 +1512,7 @@ function vehForm(v, isNew) {
     <div><label for="vCo">Ubezpieczyciel / stacja</label><input id="vCo" value="${esc(v.company)}"></div></div>
     <label for="vN">Numer polisy</label><input id="vN" value="${esc(v.number)}">
     <div class="row"><div><label for="vF">Ważne od</label><input id="vF" type="date" value="${esc(v.from || '')}"></div><div><label for="vT">Ważne do</label><input id="vT" type="date" value="${esc(v.to || '')}"></div></div>
+    <label for="vPr">Składka za cały okres (zł netto) – do rozliczenia kosztów aut</label><input id="vPr" type="text" inputmode="decimal" value="${esc(v.premium || '')}">
     <label for="vNt">Uwagi</label><input id="vNt" value="${esc(v.note || '')}">
     <label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input id="vA" type="checkbox" style="width:22px;min-height:22px" ${Number(v.active) !== 0 ? 'checked' : ''}> Przypominaj mailem</label>
     <div class="row" style="margin-top:16px">${isNew ? '' : '<button class="dan" id="vDel">Usuń</button>'}<button id="vCan">Anuluj</button><button class="pri" id="vOk">Zapisz</button></div>`);
@@ -1204,7 +1522,7 @@ function vehForm(v, isNew) {
   $('vOk').onclick = guard(async () => {
     if (!$('vC').value.trim()) return toast('Podaj samochód');
     if (!$('vT').value) return toast('Podaj datę „ważne do”');
-    Object.assign(v, { car: $('vC').value.trim(), reg: $('vR').value.trim(), kind: $('vK').value, company: $('vCo').value.trim(), number: $('vN').value.trim(), from: $('vF').value, to: $('vT').value, note: $('vNt').value.trim(), active: $('vA').checked ? 1 : 0 });
+    Object.assign(v, { car: $('vC').value.trim(), reg: $('vR').value.trim(), kind: $('vK').value, company: $('vCo').value.trim(), number: $('vN').value.trim(), from: $('vF').value, to: $('vT').value, note: $('vNt').value.trim(), active: $('vA').checked ? 1 : 0, premium: numIn($('vPr').value) || '' });
     $('vOk').textContent = 'Zapisuję…';
     if (!D.pojazdy) D.pojazdy = [];
     await save('pojazdy', v); closeMod(); rSprz(); toast('Zapisano');

@@ -155,8 +155,8 @@
       }
       if (daily && daySs.length) {
         // tryb dniówek: każdy dzień obecności = 8 h w stałych godzinach
-        const [sh, sm] = String(daily).split(':').map(Number);
-        first = new Date(y, m - 1, i, sh || 0, sm || 0).getTime();
+        // 'flex' = godzina obojętna: dzień liczy się od (zaokrąglonego) odbicia wejścia przez 8 h
+        if (daily !== 'flex' || first === null) { const [sh, sm] = String(daily === 'flex' ? '07:00' : daily).split(':').map(Number); first = new Date(y, m - 1, i, sh || 0, sm || 0).getTime(); }
         lastOut = first + 8 * 3600e3;
         hours = 8; night = nightHours(first, lastOut, 22, 6);
       }
@@ -230,6 +230,115 @@
       'Szare kolumny (–) – sobota i niedziela, czerwone (Ś) – święto. Dni tygodnia: pn, wt, śr, cz, pt, sb, nd.</div></div>';
     return h;
   }
+
+  /* ======== Rozliczenie kosztów budów (miesiąc) ========
+     c = { emps, sites, punches, stale, koszty, podjazdy, pojazdy, carRules, now }
+     Zasady (ustalone z szefem):
+     – praca: pełny koszt pracownika (stała + zmienne) dzielony na budowy wg dni (dzień dzielony wg godzin, gdy było kilka budów);
+       pracownik bez dni w miesiącu → wg dni ekipy; Andrzej (cfg.costTo = kons) → w całości Konserwacja Oświecenia
+     – auta: paliwo z miesiąca + 1/12 innych kosztów (przez 12 mies. od daty) + składki polis rozłożone na okres polisy;
+       auto z kierowcą → wg jego dni (brak dni → wg ekipy), auto „ekipa” → wg dni ekipy na budowach
+     – koszty ogólne: „heads” (księgowa, ZUS) → Konserwacja wg liczby osób, reszta wg dni ekipy; pozostałe wg dni ekipy na budowach
+     – Konserwacja Oświecenia: swoje stałe i zmienne, podjazdy awaryjne, Andrzej, dni pomocy ekipy */
+  const KONS = '__kons', NONE = '__none', UNAL = '__unal';
+  function monthsBetween(a, b) { return (Number(b.slice(0, 4)) - Number(a.slice(0, 4))) * 12 + Number(b.slice(5, 7)) - Number(a.slice(5, 7)); }
+  function carMonthCosts(ym, c) {
+    const out = {};
+    const add = (car, k, v) => { if (!v) return; const o = out[car] = out[car] || { fuel: 0, other: 0, ins: 0 }; o[k] += v; };
+    (c.koszty || []).filter(k => k.kind === 'auto').forEach(k => {
+      const d = String(k.date || k.month || '').slice(0, 7); if (!d) return;
+      const cat = String(k.name || '').toLowerCase(), amt = Number(k.amount) || 0;
+      if (/^zakup/.test(cat)) return; // zakup auta nie jest kosztem bieżącym
+      if (/^paliw/.test(cat)) { if (d === ym) add(k.target, 'fuel', amt); return; }
+      const diff = monthsBetween(d, ym); if (diff >= 0 && diff < 12) add(k.target, 'other', amt / 12);
+    });
+    (c.pojazdy || []).forEach(v => {
+      const pr = Number(v.premium) || 0; if (!pr || !v.from || !v.to) return;
+      // składka rozłożona po dniach okresu polisy
+      const D0 = x => new Date(String(x).slice(0, 10) + 'T12:00:00').getTime();
+      const a = D0(v.from), b = D0(v.to), ms = D0(ym + '-01'), me = D0(ym + '-' + pad(new Date(+ym.slice(0, 4), +ym.slice(5, 7), 0).getDate()));
+      const all = Math.round((b - a) / 864e5) + 1, ov = Math.round((Math.min(b, me) - Math.max(a, ms)) / 864e5) + 1;
+      if (all > 0 && ov > 0) add(v.car, 'ins', pr * ov / all);
+    });
+    return out;
+  }
+  function costReport(ym, c) {
+    const from = ym + '-01', to = ym + '-' + pad(new Date(+ym.slice(0, 4), +ym.slice(5, 7), 0).getDate());
+    const siteById = {}; (c.sites || []).forEach(s => { siteById[s.id] = s; });
+    const key = sid => !sid ? NONE : (siteById[sid] && siteById[sid].grp === 'kons') ? KONS : sid;
+    const active = (c.emps || []).filter(e => Number(e.active) !== 0);
+    const isKonsEmp = e => jp(e.cfg).costTo === 'kons';
+    // dni pracy: pracownik → { klucz budowy: dni }
+    const units = {}, byEmp = {};
+    (c.punches || []).forEach(p => { (byEmp[p.emp] = byEmp[p.emp] || []).push(Object.assign({}, p, { ts: Number(p.ts) })); });
+    Object.keys(byEmp).forEach(emp => {
+      const days = {};
+      sessions(byEmp[emp], c.now || Date.now(), 0, null).forEach(s => {
+        if (s.day < from || s.day > to || !s.in) return;
+        const d = days[s.day] = days[s.day] || {};
+        d[key(s.site)] = (d[key(s.site)] || 0) + (s.hours || 0.0001);
+      });
+      const u = units[emp] = {};
+      Object.values(days).forEach(d => { const t = Object.values(d).reduce((a, b) => a + b, 0); Object.keys(d).forEach(k => { u[k] = (u[k] || 0) + d[k] / t; }); });
+    });
+    const crewAll = {}, crewSites = {};
+    active.filter(e => !isKonsEmp(e)).forEach(e => Object.entries(units[e.id] || {}).forEach(([k, v]) => {
+      crewAll[k] = (crewAll[k] || 0) + v; if (k !== KONS) crewSites[k] = (crewSites[k] || 0) + v;
+    }));
+    const sum = o => Object.values(o).reduce((a, b) => a + b, 0);
+    const rows = {}, F = ['praca', 'opel', 'ford', 'auta', 'ogolne', 'material', 'stale', 'podjazdy', 'przychod', 'podatek'];
+    const add = (k, f, v) => { if (!v) return; const r = rows[k] = rows[k] || F.reduce((o, x) => (o[x] = 0, o), {}); r[f] += v; };
+    const spread = (shares, f, amt) => { const t = sum(shares); if (!amt) return; if (!t) { add(UNAL, f, amt); return; } Object.keys(shares).forEach(k => add(k, f, amt * shares[k] / t)); };
+    const det = { praca: [], auta: [], ogolne: [], kons: [] };
+    // 1. praca
+    active.forEach(e => {
+      const fix = (c.stale || []).filter(x => x.kind === 'pensja' && x.target === e.id && Number(x.active) !== 0).reduce((a, x) => a + (Number(x.amount) || 0), 0);
+      const vr = (c.koszty || []).filter(x => x.kind === 'pensja_zm' && x.target === e.id && x.month === ym).reduce((a, x) => a + (Number(x.amount) || 0), 0);
+      const tot = fix + vr; if (!tot) return;
+      det.praca.push({ emp: e.id, name: e.name, fix, vr, tot, days: sum(units[e.id] || {}) });
+      if (isKonsEmp(e)) add(KONS, 'praca', tot);
+      else if (sum(units[e.id] || {}) > 0) spread(units[e.id], 'praca', tot);
+      else spread(crewAll, 'praca', tot);
+    });
+    // 2. auta
+    const cm = carMonthCosts(ym, c), rules = c.carRules || {};
+    Object.keys(rules).forEach(car => {
+      const x = cm[car]; if (!x) return;
+      const amt = x.fuel + x.other + x.ins, drv = rules[car] && rules[car].driver;
+      const field = /opel/i.test(car) ? 'opel' : /ford/i.test(car) ? 'ford' : 'auta';
+      det.auta.push({ car, fuel: x.fuel, other: x.other, ins: x.ins, tot: amt });
+      if (drv && drv !== 'crew' && sum(units[drv] || {}) > 0) spread(units[drv], field, amt);
+      else spread(crewSites, field, amt);
+    });
+    // 3. koszty ogólne
+    const nAll = active.length, nKons = active.filter(isKonsEmp).length;
+    (c.stale || []).filter(x => x.kind === 'ogolne' && Number(x.active) !== 0).forEach(x => {
+      const amt = Number(x.amount) || 0;
+      det.ogolne.push({ name: x.name, amt, split: x.split || 'days' });
+      if (x.split === 'heads' && nAll) { const k = amt * nKons / nAll; add(KONS, 'ogolne', k); spread(crewSites, 'ogolne', amt - k); }
+      else spread(crewSites, 'ogolne', amt);
+    });
+    (c.koszty || []).filter(x => x.kind === 'ogolne' && x.month === ym).forEach(x => { det.ogolne.push({ name: x.name, amt: Number(x.amount) || 0, split: 'days', once: 1 }); spread(crewSites, 'ogolne', Number(x.amount) || 0); });
+    // 4. Konserwacja Oświecenia – własne
+    (c.stale || []).filter(x => x.kind === 'kons' && Number(x.active) !== 0).forEach(x => { det.kons.push({ name: x.name, amt: Number(x.amount) || 0 }); add(KONS, 'stale', Number(x.amount) || 0); });
+    (c.koszty || []).filter(x => x.kind === 'kons' && x.month === ym).forEach(x => { det.kons.push({ name: x.name, amt: Number(x.amount) || 0, once: 1 }); add(KONS, 'stale', Number(x.amount) || 0); });
+    const pod = (c.podjazdy || []).filter(x => String(x.date).slice(0, 7) === ym);
+    add(KONS, 'podjazdy', pod.reduce((a, x) => a + (Number(x.amount) || 0), 0));
+    // 5. bezpośrednie koszty budów i przychody
+    (c.koszty || []).filter(x => x.month === ym && (x.kind === 'budowa' || x.kind === 'przychod')).forEach(x => {
+      const k = x.target === KONS ? KONS : key(x.target);
+      if (x.kind === 'budowa') add(k, 'material', Number(x.amount) || 0);
+      else { add(k, 'przychod', Number(x.amount) || 0); add(k, 'podatek', Number(x.tax) || 0); }
+    });
+    const nameOf = k => k === KONS ? 'Konserwacja Oświecenia' : k === NONE ? 'Bez budowy (odbicia bez lokalizacji)' : k === UNAL ? 'Nieprzypisane (brak dni ekipy w miesiącu)' : (siteById[k] ? siteById[k].name : '(usunięta budowa)');
+    const list = Object.keys(rows).map(k => {
+      const r = rows[k], koszt = r.praca + r.opel + r.ford + r.auta + r.ogolne + r.material + r.stale + r.podjazdy;
+      return Object.assign({ id: k, name: nameOf(k), koszt, zysk: r.przychod - koszt, netto: r.przychod - koszt - r.podatek, dni: crewAll[k] || 0 }, r);
+    }).sort((a, b) => a.id === KONS ? 1 : b.id === KONS ? -1 : b.koszt - a.koszt);
+    const tot = list.reduce((o, r) => { ['koszt', 'zysk', 'netto', 'dni'].concat(F).forEach(f => { o[f] = (o[f] || 0) + (r[f] || 0); }); return o; }, { name: 'Razem' });
+    return { ym, rows: list, tot, det, podjazdy: pod, units };
+  }
+  function zl(v) { return (Math.round((Number(v) || 0) * 100) / 100).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 
   /* Raport budów za okres */
   function siteReport(punches, emps, from, to, now, round) {
@@ -403,11 +512,13 @@
     const start = c.start || S.start || '07:00';
     const raw = c.round != null && c.round !== '' ? c.round : (S.round == null || S.round === '' ? 'h15' : S.round);
     const round = String(raw)[0] === 'h' ? String(raw) : (Number(raw) || 0);
-    return { start, round, daily: (S.mode || 'dniowki') === 'dniowki' ? start : null, clamp: String(S.clamp) === '0' ? null : start, quiet: !!Number(c.quiet || 0), own: !!(c.start || (c.round != null && c.round !== '')) };
+    const quiet = !!Number(c.quiet || 0), dn = (S.mode || 'dniowki') === 'dniowki';
+    // „godzina obojętna” (np. Andrzej): start = odbicie wejścia, koniec po 8 h, bez spóźnień i wcześniejszych wyjść
+    return { start, round, daily: dn ? (quiet ? 'flex' : start) : null, clamp: quiet || String(S.clamp) === '0' ? null : start, quiet, own: !!(c.start || (c.round != null && c.round !== '')) };
   }
 
   const fmtH = h => { const t = Math.round(h * 60); return Math.floor(t / 60) + ':' + pad(t % 60); };
 
   root.Core = { roundTs, pad, ymd, parseYmd, addDays, easter, holidays, holidayName, isWorkday, workdaysBetween, monthNorm,
-    sessions, nightHours, LEAVE, leaveOn, monthReport, siteReport, distM, matchSite, fmtH, parsePoly, polyDist, siteDist, matchSites, insertVertex, centroid, jp, workdaysInYear, monthsCovered, limitsFor, yearConfirmed, entitlement, leaveLedger, allocate, typeUsed, usedSplit, approved, empSettings, monthGrid };
+    sessions, nightHours, LEAVE, leaveOn, monthReport, siteReport, distM, matchSite, fmtH, parsePoly, polyDist, siteDist, matchSites, insertVertex, centroid, jp, workdaysInYear, monthsCovered, limitsFor, yearConfirmed, entitlement, leaveLedger, allocate, typeUsed, usedSplit, approved, empSettings, monthGrid, costReport, carMonthCosts, zl, KONS };
 })(typeof window !== 'undefined' ? window : globalThis);
