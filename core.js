@@ -131,7 +131,7 @@
       const d = new Date(y, m - 1, i), key = ymd(d);
       const hol = holidayName(key), dow = d.getDay();
       const daySs = ss.filter(s => s.day === key);
-      let hours = 0, night = 0, first = null, lastOut = null, missing = false, auto = false, early = 0, late = 0, rawIn = 0, rawOut = 0;
+      let hours = 0, night = 0, first = null, lastOut = null, missing = false, auto = false, early = 0, late = 0, rawIn = 0, rawOut = 0, after = 0, rawAfter = 0;
       const sites = [];
       for (const s of daySs) {
         hours += s.hours;
@@ -144,6 +144,8 @@
           const [ch, cm] = String(clamp).split(':').map(Number);
           const en = new Date(y, m - 1, i, (ch || 0) + 8, cm || 0).getTime();
           if (s.out.ts < en && s.out.ts === Math.max.apply(null, daySs.filter(x => x.out).map(x => x.out.ts))) { early = Math.round((en - s.out.ts) / 60000); rawOut = s.out.ts; }
+          // praca po końcu dniówki – tylko do wglądu (ewidencja liczy dalej 8 h)
+          if (s.out.ts >= en + 15 * 60000 && s.out.ts === Math.max.apply(null, daySs.filter(x => x.out).map(x => x.out.ts))) { after = Math.round((s.out.ts - en) / 60000); rawAfter = s.out.ts; }
         }
         if (clamp && s.in) {
           const [ch, cm] = String(clamp).split(':').map(Number);
@@ -163,7 +165,7 @@
       const lv = leaveOn(leaves, emp, key);
       const free = dow === 0 || dow === 6 || !!hol;
       const over = daily ? 0 : Math.max(0, hours - 8);
-      sum.worked += hours; sum.over += over; sum.night += night;
+      sum.worked += hours; sum.over += over; sum.night += night; sum.after = (sum.after || 0) + after;
       if (dow === 0 || hol) sum.holi += hours;
       if (hours > 0) sum.days++;
       if (missing) sum.missing++;
@@ -172,7 +174,7 @@
         else if (!free) { if (lv.type === 'wyp') sum.wyp++; else if (lv.type === 'naz') sum.naz++; else sum.other++; }
       }
       if (auto) sum.auto = (sum.auto || 0) + 1;
-      rows.push({ key, d: i, dow, hol, free, first, last: lastOut, hours, over, night, sites, leave: lv, missing, auto, early, late, rawIn, rawOut });
+      rows.push({ key, d: i, dow, hol, free, first, last: lastOut, hours, over, night, sites, leave: lv, missing, auto, early, late, rawIn, rawOut, after, rawAfter });
     }
     return { rows, sum, norm: monthNorm(y, m) };
   }

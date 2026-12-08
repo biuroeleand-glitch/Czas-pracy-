@@ -209,13 +209,16 @@ function chooseType(emp) {
   return new Promise(res => {
     const lLoc = lastBy[emp.id], lSrv = (conf.last || {})[emp.id];
     const l = lSrv && (!lLoc || lSrv.ts > lLoc.ts) ? lSrv : lLoc;
-    const sugOut = l && l.type === 'in' && Date.now() - l.ts < 10 * 3600e3;
+    const afterAuto = l && l.src === 'auto' && Date.now() - l.ts < 8 * 3600e3 && C.ymd(new Date(l.ts)) === C.ymd(new Date());
+    const sugOut = afterAuto || (l && l.type === 'in' && Date.now() - l.ts < 10 * 3600e3);
     const bIn = `<button class="${sugOut ? '' : 'pri'}" data-t="in">WEJŚCIE<br><small style="font-weight:400;font-size:15px">zaczynam pracę</small></button>`;
     const bOut = `<button class="${sugOut ? 'pri' : ''}" data-t="out">WYJŚCIE<br><small style="font-weight:400;font-size:15px">kończę pracę</small></button>`;
     modal(`<p class="mut">${esc(emp.name)} · ${hm(Date.now())}</p><h2>Co zapisać?</h2>
-      ${l && l.src === 'auto' && !C.empSettings(emp).quiet ? `<div class="card" style="border-color:var(--y);background:var(--ys)"><b>Poprzedni dzień zakończył się automatycznie</b> o ${hm(l.ts)} (${esc(new Date(l.ts).toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: 'numeric' }))}), bo nie było odbicia wyjścia. Pamiętaj o odbiciu przy wyjściu.</div>` : ''}
+      ${afterAuto ? `<div class="card" style="border-color:var(--y);background:var(--ys)"><b>Dziś system zakończył Twoją pracę automatycznie o ${hm(l.ts)}.</b> Jeśli dopiero teraz kończysz – odbij <b>WYJŚCIE</b>, zapiszemy faktyczną godzinę.</div>` : ''}
+      ${l && l.src === 'auto' && !afterAuto && !C.empSettings(emp).quiet ? `<div class="card" style="border-color:var(--y);background:var(--ys)"><b>Poprzedni dzień zakończył się automatycznie</b> o ${hm(l.ts)} (${esc(new Date(l.ts).toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: 'numeric' }))}), bo nie było odbicia wyjścia. Pamiętaj o odbiciu przy wyjściu.</div>` : ''}
       ${l ? `<p class="mut">Ostatnio: ${l.type === 'in' ? 'wejście' : 'wyjście'} ${esc(new Date(l.ts).toLocaleString('pl-PL', { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}</p>` : ''}
       <div class="big">${sugOut ? bOut + bIn : bIn + bOut}
+      ${l && l.type === 'in' && !afterAuto && Date.now() - l.ts < 12 * 3600e3 ? `<button data-t="chg" style="min-height:64px;font-size:19px">ZMIANA BUDOWY<br><small style="font-weight:400;font-size:15px">przejechałem na inną budowę</small></button>` : ''}
       <div class="row"><button data-t="req" style="min-height:56px;font-size:17px">Wniosek o urlop</button><button data-t="bal" style="min-height:56px;font-size:17px">Mój urlop</button></div>
       <button data-t="x" style="min-height:52px;font-size:17px;font-weight:400">Anuluj</button></div>`);
     $('mod').onclick = e => {
@@ -251,6 +254,8 @@ async function punchFlow(emp, card, pc) {
   if (type === 'req') return requestFlow(emp);
   if (type === 'bal') return showBalance(emp);
   const ts = Date.now();
+  const prev = (() => { const a = lastBy[emp.id], b = (conf.last || {})[emp.id]; return b && (!a || b.ts > a.ts) ? b : a; })();
+  if (type === 'chg' && pc) { flash(false, 'Zmiana budowy', 'Na stanowisku stałym nie można zmienić budowy – poproś szefa.'); return; }
   if (pc) {
     const p = { id: uid(), ts, emp: emp.id, type, card: '', lat: '', lng: '', acc: '', site: pc.site, siteMode: 'stale', src: 'pc', device: pc.device, note: '', dist: '' };
     queue.push(p); store.set('queue', queue);
@@ -277,6 +282,19 @@ async function punchFlow(emp, card, pc) {
     if (pos && b) { const d = C.siteDist(pos.lat, pos.lng, b); if (d !== null) dist = Math.round(d); }
   }
   if (!site && cands.length > 1) mode = 'brak';
+  if (type === 'chg') {
+    const oldSite = prev && prev.site || '';
+    if (site && site === oldSite) { flash(false, 'Ta sama budowa', 'Jesteś już zapisany na: ' + ((conf.budowy.find(b => b.id === site) || {}).name || '')); return; }
+    const base = { emp: emp.id, card, lat: pos ? pos.lat : '', lng: pos ? pos.lng : '', acc: pos ? pos.acc : '', src: 'terminal', note: 'zmiana budowy', dist: '' };
+    const o1 = Object.assign({ id: uid(), ts, type: 'out', site: oldSite, siteMode: oldSite ? 'reka' : 'brak' }, base, { lat: '', lng: '', acc: '' });
+    const o2 = Object.assign({ id: uid(), ts: ts + 1000, type: 'in', site, siteMode: mode }, base, { dist });
+    queue.push(o1, o2); store.set('queue', queue);
+    lastBy[emp.id] = { type: 'in', ts: ts + 1000, site }; store.set('last', lastBy);
+    const nm = id => id ? (conf.budowy.find(b => b.id === id) || {}).name || '?' : 'bez budowy';
+    flash(true, 'Zmiana budowy ' + hm(ts), emp.name + ' · ' + nm(oldSite) + ' → ' + nm(site));
+    $('lastInfo').textContent = 'Ostatnie: ' + emp.name + ' – zmiana budowy ' + hm(ts);
+    status(); sync(); return;
+  }
   const p = { id: uid(), ts, emp: emp.id, type, card, lat: pos ? pos.lat : '', lng: pos ? pos.lng : '', acc: pos ? pos.acc : '', site, siteMode: mode, src: 'terminal', note: '', dist };
   queue.push(p); store.set('queue', queue);
   lastBy[emp.id] = { type, ts, site }; store.set('last', lastBy);
@@ -354,13 +372,17 @@ setInterval(tick, 5000);
 let pcSt = store.get('pc', null);
 function pcView() {
   const on = !!pcSt;
+  $('term').classList.toggle('pcmode', on);
   $('tapBox').classList.toggle('hide', on); $('nfcBtn').classList.toggle('hide', on || nfcOn); $('stNfc').classList.toggle('hide', on);
   let box = $('pcBox');
   if (!on) { if (box) box.remove(); return; }
-  if (!box) { box = document.createElement('div'); box.id = 'pcBox'; box.style.cssText = 'display:grid;gap:12px;max-width:420px;margin:5vh auto;width:90%'; $('tapBox').after(box); }
+  if (!box) { box = document.createElement('div'); box.id = 'pcBox'; $('tapBox').after(box); }
   const emp = conf.pracownicy.find(p => p.id === pcSt.emp);
   const site = conf.budowy.find(b => b.id === pcSt.site);
-  box.innerHTML = emp ? `<button class="pri" id="pcGo" style="min-height:110px;font-size:26px">${esc(emp.name)}<br><small style="font-weight:400;font-size:16px">kliknij, wpisz PIN i odbij się</small></button><p class="mut" style="text-align:center">Stanowisko komputerowe · ${esc(site ? site.name : 'bez oddziału')}</p>` : '<p class="mut">Stanowisko nieaktualne – ustaw je ponownie w Panelu.</p>';
+  box.innerHTML = emp ? `<button id="pcGo" class="pcring" aria-label="${esc(emp.name)} – kliknij i wpisz PIN"><i></i><i></i>
+      <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><rect x="12" y="8" width="40" height="48" rx="7"/><circle cx="23" cy="21" r="2.2" fill="currentColor"/><circle cx="32" cy="21" r="2.2" fill="currentColor"/><circle cx="41" cy="21" r="2.2" fill="currentColor"/><circle cx="23" cy="31" r="2.2" fill="currentColor"/><circle cx="32" cy="31" r="2.2" fill="currentColor"/><circle cx="41" cy="31" r="2.2" fill="currentColor"/><circle cx="23" cy="41" r="2.2" fill="currentColor"/><circle cx="32" cy="41" r="2.2" fill="currentColor"/><circle cx="41" cy="41" r="2.2" fill="currentColor"/><path d="M27 49h10"/></svg></button>
+    <div class="pcname">${esc(emp.name)}</div><div class="pcsub">kliknij i wpisz PIN</div>
+    <p class="pcsite">Stanowisko komputerowe · ${esc(site ? site.name : 'bez oddziału')}</p>` : '<p class="mut">Stanowisko nieaktualne – ustaw je ponownie w Panelu.</p>';
   if ($('pcGo')) $('pcGo').onclick = () => punchFlow(emp, '', pcSt);
 }
 async function startTerm() {
@@ -429,21 +451,30 @@ $('pRef').onclick = () => openPanel();
 
 async function loadAll() {
   const j = await api({ action: 'all', admin: adminPw });
-  D = { pracownicy: j.pracownicy, budowy: j.budowy, odbicia: j.odbicia.map(p => Object.assign(p, { ts: Number(p.ts) })), urlopy: j.urlopy, ustawienia: j.ustawienia || [], sprzet: j.sprzet || [], pojazdy: j.pojazdy || [], stale: j.stale || [], koszty: j.koszty || [], podjazdy: j.podjazdy || [] };
+  D = { pracownicy: j.pracownicy, budowy: j.budowy, odbicia: j.odbicia.map(p => Object.assign(p, { ts: Number(p.ts) })), urlopy: j.urlopy, ustawienia: j.ustawienia || [], sprzet: j.sprzet || [], pojazdy: j.pojazdy || [], stale: j.stale || [], koszty: j.koszty || [], podjazdy: j.podjazdy || [], historia: j.historia || [] };
   S = Object.fromEntries(D.ustawienia.map(r => [r.id, r.value]));
   applyTypes();
   conf = { pracownicy: D.pracownicy.map(p => ({ id: p.id, name: p.name, pin: p.pin, cards: p.cards, active: p.active, leaveDays: p.leaveDays, contract: p.contract, cStart: p.cStart, cEnd: p.cEnd, limits: p.limits, cfg: p.cfg })), budowy: D.budowy, urlopy: D.urlopy, types: S.types || '[]', last: conf.last || {}, at: Date.now() };
   store.set('conf', conf);
 }
+const HIST_T = { odbicia: 1, urlopy: 1 };
+const histPick = (t, r) => !r ? '' : JSON.stringify(t === 'odbicia' ? { ts: Number(r.ts), type: r.type, site: r.site, note: r.note, src: r.src } : { type: r.type, from: r.from, to: r.to, days: r.days, status: r.status, note: r.note });
+function histLocal(t, action, before, after) {
+  if (!HIST_T[t] || !D.historia) return;
+  const r = after || before;
+  D.historia.push({ id: 'hl' + uid(), ts: Date.now(), who: 'szef', tbl: t, rowId: r.id, emp: r.emp, day: t === 'odbicia' ? C.ymd(new Date(Number(r.ts))) : r.from, action, before: histPick(t, before), after: histPick(t, after) });
+}
 async function save(table, row) {
   const r = await api({ action: 'save', admin: adminPw, table, row });
   const arr = D[table], i = arr.findIndex(r => r.id === row.id);
+  if (HIST_T[table] && (i < 0 || histPick(table, arr[i]) !== histPick(table, row))) histLocal(table, i >= 0 ? 'zmieniono' : 'utworzono', i >= 0 ? Object.assign({}, arr[i]) : null, row);
   if (i >= 0) arr[i] = row; else arr.push(row);
   return r || {};
 }
 const smsInfo = r => r && r.sms ? (r.sms.ok ? ' · SMS do pracownika wysłany' : ' · SMS nie wysłany (' + (r.sms.error || 'błąd') + ')') : '';
 async function del(table, id) {
   await api({ action: 'delete', admin: adminPw, table, id });
+  const b = D[table].find(r => r.id === id); if (b) histLocal(table, 'usunięto', b, null);
   D[table] = D[table].filter(r => r.id !== id);
 }
 
@@ -497,7 +528,7 @@ function rDzis() {
     const firstIn = tod.find(o => o.type === 'in'), lastOut = [...tod].reverse().find(o => o.type === 'out');
     const chip = inNow ? `<span class="tchp g">🕐 ${hm((firstIn || last).ts)} – trwa</span>` : tod.length ? `<span class="tchp">${firstIn ? hm(firstIn.ts) : '?'} – ${lastOut ? hm(lastOut.ts) : '?'}</span>` : lv ? `<span class="tag y">${esc(C.LEAVE[lv.type] ? C.LEAVE[lv.type].n : lv.type)}</span>` : '<span class="tag">brak odbić</span>';
     stat.push({ p, inNow, lv, none: !inNow && !lv && !tod.length });
-    return `<div class="prow">${av(p.name)}<div class="pmid"><b>${esc(p.name)}</b><div class="sm">${inNow && last.site ? '<span class="mut">' + esc(siteName(last.site)) + '</span>' : ''}</div></div><div class="pright">${chip}<span class="sm mut">${h ? C.fmtH(h) + ' h' : ''}</span></div></div>`;
+    return `<div class="prow" data-day="${esc(p.id)}" role="button" tabindex="0">${av(p.name)}<div class="pmid"><b>${esc(p.name)}</b><div class="sm">${inNow && last.site ? '<span class="mut">' + esc(siteName(last.site)) + '</span>' : ''}</div></div><div class="pright">${chip}<span class="sm mut">${h ? C.fmtH(h) + ' h' : ''}</span></div></div>`;
   }).join('');
   const tp = D.odbicia.filter(o => C.ymd(new Date(o.ts)) === today).sort((a, b) => b.ts - a.ts);
   const in30 = C.ymd(new Date(Date.now() + 30 * 864e5));
@@ -526,6 +557,7 @@ function rDzis() {
       <p class="sm mut">Braki z ostatniego miesiąca i nietypowe lokalizacje z ostatnich 7 dni. Poprawki w zakładce Odbicia.</p></div>` : ''}
     <h3>Dzisiejsze odbicia</h3>
     ${tp.length ? `<div class="scroll"><table><tbody>${tp.map(o => `<tr><td class="nowrap">${hm(o.ts)}</td><td>${esc(empName(o.emp))}</td><td>${o.type === 'in' ? 'wejście' : 'wyjście'}</td><td>${esc(siteName(o.site))} ${modeTag(o)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mut">Jeszcze nikt się dziś nie odbił.</p>'}`;
+  $('pm').querySelectorAll('[data-day]').forEach(r => r.onclick = () => dayCard(r.dataset.day, today));
   if ($('goUrl')) $('goUrl').onclick = () => { tab = 'urlopy'; renderTabs(); render(); };
   if ($('syncNow')) $('syncNow').onclick = async () => { await sync(); await loadAll(); render(); };
 }
@@ -549,12 +581,12 @@ function empReportHtml(p, forPrint) {
     <td class="nowrap">${r.d} ${DOW[r.dow]}</td>
     <td class="n">${r.first ? hm(r.first) : ''}</td><td class="n">${r.last ? hm(r.last) : ''}</td>
     <td class="n">${r.hours ? C.fmtH(r.hours) : ''}</td><td class="n">${r.over ? C.fmtH(r.over) : ''}</td><td class="n">${r.night ? C.fmtH(r.night) : ''}</td>
-    <td>${r.leave ? `<b>${esc(C.LEAVE[r.leave.type] ? C.LEAVE[r.leave.type].c : '')}</b> ` : ''}${r.hol ? esc(r.hol) + ' ' : ''}${!r.hol && r.free && !r.hours ? 'wolne' : ''}${r.missing ? ' <span class="tag r">brak odbicia</span>' : ''}${r.auto && !forPrint ? (forPrint ? '' : ` <span class="tag ${quietOf(p) ? '' : 'y'}">zakończono automatycznie</span>`) : ''}${r.late && !forPrint && !quietOf(p) ? ` <span class="tag ${r.late > 15 ? 'r' : 'y'}">spóźnienie ${r.late} min (${hm(r.rawIn)})</span>` : ''}${r.early && !forPrint && !quietOf(p) ? ` <span class="tag ${r.early > 15 ? 'r' : 'y'}">wyjście ${r.early} min przed końcem (${hm(r.rawOut)})</span>` : ''}</td>
+    <td>${r.leave ? `<b>${esc(C.LEAVE[r.leave.type] ? C.LEAVE[r.leave.type].c : '')}</b> ` : ''}${r.hol ? esc(r.hol) + ' ' : ''}${!r.hol && r.free && !r.hours ? 'wolne' : ''}${r.missing ? ' <span class="tag r">brak odbicia</span>' : ''}${r.auto && !forPrint ? (forPrint ? '' : ` <span class="tag ${quietOf(p) ? '' : 'y'}">zakończono automatycznie</span>`) : ''}${r.late && !forPrint && !quietOf(p) ? ` <span class="tag ${r.late > 15 ? 'r' : 'y'}">spóźnienie ${r.late} min (${hm(r.rawIn)})</span>` : ''}${r.after && !forPrint ? ` <span class="tag">wyjście ${hm(r.rawAfter)} · +${C.fmtH(r.after / 60)} po godz. (do wglądu)</span>` : ''}${r.early && !forPrint && !quietOf(p) ? ` <span class="tag ${r.early > 15 ? 'r' : 'y'}">wyjście ${r.early} min przed końcem (${hm(r.rawOut)})</span>` : ''}</td>
     ${forPrint ? '' : `<td class="sm">${esc(r.sites.join(', '))}</td>`}</tr>`).join('');
   return `<h2>Ewidencja czasu pracy – ${esc(monthTitle(selMonth))}</h2>
     <p>${forPrint ? 'FHU „Ele-and” s.c., ul. Reduta 48/90, 31-241 Kraków · ' : ''}Pracownik: <b>${esc(p.name)}</b> · Wymiar: ${R.norm.hours} h (${R.norm.days} dni)${dailyMode(p) ? ' · dniówki 8 h (' + esc(dailyMode(p)) + '–' + hm(C.parseYmd('2000-01-01').getTime() + (Number(dailyMode(p).split(':')[0]) + 8) * 3600e3 + Number(dailyMode(p).split(':')[1]) * 60e3) + ')' : roundMin(p) ? ' · godziny zaokrąglone ' + roundLabel(roundMin(p)) : ''}</p>
     ${forPrint ? '' : `<div class="kpis"><div class="kpi"><b>${C.fmtH(s.worked)}</b><span>przepracowane / wymiar ${R.norm.hours} h</span></div>${dailyMode(p) ? `<div class="kpi"><b>${s.days}</b><span>dni obecności</span></div>` : `<div class="kpi"><b>${C.fmtH(s.over)}</b><span>nadgodziny (ponad 8 h/dzień)</span></div>`}<div class="kpi"><b>${s.wyp + s.naz}</b><span>dni urlopu (w tym ${s.naz} na żądanie)</span></div><div class="kpi"><b>${s.l4}</b><span>dni L4</span></div></div>
-      ${s.auto && !quietOf(p) ? `<p class="tag y">Dni zakończone automatycznie: ${s.auto}</p> ` : ''}${s.missing ? `<p class="tag r">Dni z brakującym odbiciem: ${s.missing} – popraw w zakładce Odbicia</p>` : ''}`}
+      ${s.auto && !quietOf(p) ? `<p class="tag y">Dni zakończone automatycznie: ${s.auto}</p> ` : ''}${s.after ? `<p class="tag">Po godzinach (do wglądu, nie wlicza się): ${C.fmtH(s.after / 60)} h</p> ` : ''}${s.missing ? `<p class="tag r">Dni z brakującym odbiciem: ${s.missing} – popraw w zakładce Odbicia</p>` : ''}`}
     <div class="scroll"><table><thead><tr><th>Dzień</th><th class="n">Od</th><th class="n">Do</th><th class="n">Godz.</th><th class="n">Nadg.</th><th class="n">Noc</th><th>Nieobecność / uwagi</th>${forPrint ? '' : '<th>Budowa</th>'}</tr></thead>
     <tbody>${rows}</tbody>
     <tfoot><tr><th>Razem</th><th></th><th></th><th class="n">${C.fmtH(s.worked)}</th><th class="n">${C.fmtH(s.over)}</th><th class="n">${C.fmtH(s.night)}</th><th colspan="${forPrint ? 1 : 2}">UW ${s.wyp} · UŻ ${s.naz} · CH ${s.l4} · inne ${s.other}${s.holi ? ' · w niedziele/święta ' + C.fmtH(s.holi) + ' h' : ''}</th></tr></tfoot></table></div>
@@ -1218,10 +1250,11 @@ function rOdb() {
   const top = `<div class="row"><div><label for="oM">Miesiąc</label><input type="month" id="oM" value="${selMonth}"></div>
     <div><label for="oE">Pracownik</label><select id="oE">${empOptions(selEmp, true)}</select></div>
     <div><button class="pri" id="oAdd">+ Dopisz odbicie</button></div></div>
-    <div class="row" style="gap:6px"><div style="flex:0 0 auto"><button id="oV1" class="${odbView === 'tyg' ? 'pri' : ''}">Tygodnie i dni</button></div><div style="flex:0 0 auto"><button id="oV2" class="${odbView === 'lista' ? 'pri' : ''}">Lista odbić</button></div></div>
+    <div class="row" style="gap:6px"><div style="flex:0 0 auto"><button id="oV1" class="${odbView === 'tyg' ? 'pri' : ''}">Tygodnie i dni</button></div><div style="flex:0 0 auto"><button id="oV2" class="${odbView === 'lista' ? 'pri' : ''}">Lista odbić</button></div><div style="flex:0 0 auto"><button id="oV3" class="${odbView === 'hist' ? 'pri' : ''}">Historia zmian</button></div></div>
     <p class="sm mut">Kliknij godzinę, żeby ją poprawić. Jeśli ktoś zapomniał się odbić, dopisz odbicie ręcznie z uwagą – w ewidencji będzie oznaczone jako „ręcznie (szef)”.</p>`;
   let body = '';
-  if (!list.length) body = '<p class="mut">Brak odbić w tym okresie.</p>';
+  if (odbView === 'hist') body = `<div class="card">${histHtml((D.historia || []).filter(h => String(h.day || '').slice(0, 7) === selMonth && (!selEmp || h.emp === selEmp)).map(h => Object.assign({}, h, { _for: h.emp ? empName(h.emp) : '' })))}</div>`;
+  else if (!list.length) body = '<p class="mut">Brak odbić w tym okresie.</p>';
   else if (odbView === 'lista') {
     body = `<div class="scroll"><table><thead><tr><th>Data</th><th>Godz.</th><th>Pracownik</th><th>Typ</th><th>Budowa</th><th></th></tr></thead><tbody>${list.map(o => `<tr><td class="nowrap">${dmy(C.ymd(new Date(Number(o.ts))))} ${DOW[new Date(Number(o.ts)).getDay()]}</td><td class="nowrap">${hm(o.ts)}</td><td>${esc(empName(o.emp))}</td><td>${o.type === 'in' ? 'wejście' : 'wyjście'}</td>
       <td>${esc(siteName(o.site))} ${modeTag(o)}${o.note ? `<div class="sm mut">${esc(o.note)}</div>` : ''}${o.lat !== '' && o.lat != null ? ` <a class="sm" href="https://www.google.com/maps?q=${encodeURIComponent(o.lat + ',' + o.lng)}" target="_blank" rel="noopener">mapa</a>` : ''}</td>
@@ -1248,7 +1281,7 @@ function rOdb() {
       return `<details class="wk" ${w === curW || w === Object.keys(weeks).sort().reverse()[0] ? 'open' : ''}><summary><b>Tydzień ${isoWeek(w)}</b> · ${dmy(w)} – ${dmy(wEnd)} <span class="mut sm">· ${dl.length} dni z odbiciami</span></summary>
         ${dl.map(k => { const dd = C.parseYmd(k), hol = C.holidayName(k);
           return `<div class="dayb"><div class="dayh"><b>${DOW[dd.getDay()]} ${dmy(k)}</b>${hol ? ` <span class="tag r">${esc(hol)}</span>` : !C.isWorkday(dd) ? ' <span class="tag">weekend</span>' : ''} <span class="mut sm">· ${Object.keys(days[k]).length} os.</span></div>
-          ${Object.keys(days[k]).sort((a, b) => empName(a).localeCompare(empName(b))).map(e => days[k][e].map(se => `<div class="sess"><div class="sn">${esc(empName(e))}</div>
+          ${Object.keys(days[k]).sort((a, b) => empName(a).localeCompare(empName(b))).map(e => days[k][e].map(se => `<div class="sess"><div class="sn"><button class="lnk" data-dc="${esc(e)}|${k}">${esc(empName(e))} ›</button></div>
             <div class="st">${chip(se.in)} → ${chip(se.out)}${se.hours ? ` <span class="mut sm">${C.fmtH(se.hours)}</span>` : ''}</div>
             <div class="ss">${esc(siteName(se.site))} ${flags(se)}${[se.in, se.out].filter(x => x && x.note).map(x => `<div class="sm mut">${esc(x.note)}</div>`).join('')}</div></div>`).join('')).join('')}</div>`; }).join('')}</details>`;
     }).join('');
@@ -1256,9 +1289,122 @@ function rOdb() {
   $('pm').innerHTML = top + body;
   $('oM').onchange = e => { selMonth = e.target.value || selMonth; rOdb(); };
   $('oE').onchange = e => { selEmp = e.target.value; rOdb(); };
-  $('oV1').onclick = () => { odbView = 'tyg'; rOdb(); }; $('oV2').onclick = () => { odbView = 'lista'; rOdb(); };
+  $('oV1').onclick = () => { odbView = 'tyg'; rOdb(); }; $('oV2').onclick = () => { odbView = 'lista'; rOdb(); }; $('oV3').onclick = () => { odbView = 'hist'; rOdb(); };
   $('oAdd').onclick = () => punchForm({ id: 'r' + uid(), ts: Date.now(), emp: selEmp || (activeEmps()[0] || {}).id, type: 'in', card: '', lat: '', lng: '', acc: '', site: '', siteMode: 'reka', src: 'admin', note: '' }, true);
   $('pm').querySelectorAll('[data-o]').forEach(b => b.onclick = () => punchForm(Object.assign({}, D.odbicia.find(o => o.id === b.dataset.o))));
+  $('pm').querySelectorAll('[data-dc]').forEach(b => b.onclick = () => { const [e, k] = b.dataset.dc.split('|'); dayCard(e, k); });
+}
+
+/* ---- Historia zmian ---- */
+const WHO_L = h => { const w = String(h.who || ''); if (w === 'szef') return { n: S.bossName || 'Mateusz', l: '(szef)' };
+  if (w.indexOf('pracownik') === 0) return { n: empName(h.emp) || 'Pracownik', l: w.replace('pracownik', '').trim() };
+  return { n: w.indexOf('system') === 0 ? 'System' : w || '?', l: w.indexOf('system') === 0 ? '(automat)' : '' }; };
+function histHtml(list) {
+  if (!list.length) return '<p class="sm mut">Brak zapisanych zmian (historia działa od wersji v34).</p>';
+  const P = x => { try { return x ? JSON.parse(x) : null; } catch (e) { return null; } };
+  const fld = (b, a, key, lab, f) => { const vb = b ? b[key] : undefined, va = a ? a[key] : undefined; if (b && a && String(vb) === String(va)) return ''; return `<div class="hrow">${lab}: <span class="mut">${vb !== undefined && vb !== '' ? esc(f(vb)) : '—'}</span> → <b>${va !== undefined && va !== '' ? esc(f(va)) : '—'}</b></div>`; };
+  const tsF = v => { const d = new Date(Number(v)); return dmy(C.ymd(d)) + ' ' + hm(d.getTime()); };
+  return list.slice().sort((a, b) => b.ts - a.ts).map(h => { const b = P(h.before), a = P(h.after);
+    const what = h.tbl === 'odbicia' ? ((a || b || {}).type === 'out' ? 'Wyjście' : 'Wejście') : 'Wniosek / urlop';
+    const body = h.tbl === 'odbicia' ? fld(b, a, 'ts', 'Godzina', tsF) + fld(b, a, 'type', 'Typ', v => v === 'in' ? 'wejście' : 'wyjście') + fld(b, a, 'site', 'Budowa', v => siteName(v)) + fld(b, a, 'note', 'Uwaga', v => v)
+      : fld(b, a, 'from', 'Od', v => v) + fld(b, a, 'to', 'Do', v => v) + fld(b, a, 'status', 'Status', v => v || 'zatwierdzony') + fld(b, a, 'note', 'Uwaga', v => v);
+    const W = WHO_L(h);
+    return `<div class="hist"><div class="who">${av(W.n)}<div><b>${esc(W.n)}</b> <span class="mut">${esc(W.l)}</span>${h._for && h._for !== W.n ? ` <span class="mut">→ ${esc(h._for)}</span>` : ''}<div class="sm mut">${tsF(h.ts)}</div></div></div>
+      <div class="hact"><b>${what}</b> <span class="${h.action === 'usunięto' ? 'hr' : h.action === 'utworzono' ? 'hg' : 'hy'}">(${esc(h.action)})</span></div>${body}</div>`; }).join('');
+}
+
+/* ---- Karta dnia pracownika (jak „Dzień” w Moniti): dopisz wejście/wyjście, zmień godziny i budowę ---- */
+function dayCard(empId, day) {
+  const p = D.pracownicy.find(x => x.id === empId); if (!p) return;
+  const isToday = day === C.ymd(new Date());
+  const ps = D.odbicia.filter(o => o.emp === empId && C.ymd(new Date(Number(o.ts))) === day).map(o => Object.assign({}, o, { ts: Number(o.ts) }));
+  const ss = C.sessions(ps, Date.now(), roundMin(p), clampStart(p));
+  const live = s => s.active ? Math.max(0, Date.now() - s.inT) / 3600e3 : s.hours;
+  const tot = ss.reduce((a, s) => a + live(s), 0);
+  const lv = C.leaveOn(D.urlopy, empId, day);
+  const tm = ts => ts ? hm(ts) : '';
+  const hl = (D.historia || []).filter(h => h.tbl === 'odbicia' && h.emp === empId && (h.day === day || [h.before, h.after].some(x => x && C.ymd(new Date((JSON.parse(x) || {}).ts || 0)) === day)));
+  const cl = clampStart(p), endT = cl ? (() => { const [ch, cm] = String(cl).split(':').map(Number), [Y, M, Dd] = day.split('-').map(Number); return new Date(Y, M - 1, Dd, ch + 8, cm || 0).getTime(); })() : 0;
+  const afterOf = s => endT && s.out && s.out.src !== 'auto' && s.out.ts >= endT + 15 * 60000 ? (s.out.ts - endT) / 3600e3 : 0;
+  const chip = (o, lab) => o ? `<button class="tchp${lab === 'in' ? ' g' : ''}" data-po="${esc(o.id)}">${hm(o.ts)}</button>` : `<span class="tag r">brak</span>`;
+  const sess = ss.map((s, i) => `<div class="dsess">
+      <div class="dsh"><b>${s.active ? 'W pracy od ' + tm(s.in.ts) : s.in && s.out ? 'Praca' : 'Niepełne odbicie'}</b><span class="mut">${C.fmtH(live(s))} h${afterOf(s) ? ` <span class="tag">+${C.fmtH(afterOf(s))} po godz. (do wglądu)</span>` : ''}</span></div>
+      <div class="dst"><div><span class="sm mut">Wejście</span>${s.in ? chip(s.in, 'in') : `<span class="tadd"><input type="time" id="dcI${i}" value="07:00"><button class="pri" data-addin="${i}">Dopisz</button></span>`}</div><span class="mut">→</span>
+        <div><span class="sm mut">Wyjście</span>${s.out ? chip(s.out, 'out') + (s.auto ? ' <span class="tag y">auto</span>' : '') : `<span class="tadd"><input type="time" id="dcO${i}" value="${isToday ? hm(Date.now()) : '15:00'}"><button class="pri" data-addout="${i}">${s.active ? 'Zakończ pracę' : 'Dopisz'}</button></span>`}</div></div>
+      <label class="sm mut">Budowa / oddział</label><select data-ssite="${i}">${siteOptions(s.site)}</select>
+      ${s.in && (s.out || s.active) ? `<details class="chg"><summary class="sm"><b>⇄ Zmiana budowy w trakcie dnia</b></summary><div class="row"><div><label class="sm mut">O godzinie</label><input type="time" id="dcCT${i}" value="12:00"></div><div><label class="sm mut">Nowa budowa</label><select id="dcCS${i}">${siteOptions('')}</select></div></div><button class="pri" data-chg="${i}" style="width:100%;margin-top:6px">Zapisz zmianę budowy</button></details>` : ''}
+      ${[...new Set([s.in, s.out].filter(x => x && x.note).map(x => x.note))].map(n => `<div class="sm mut">${esc(n)}</div>`).join('')}
+    </div>`).join('');
+  modal(`<div class="dch"><div class="who">${av(p.name)}<div><b>${esc(p.name)}</b><div class="sm mut">${esc(C.parseYmd(day).toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}</div></div></div>
+      <div style="text-align:right"><span class="sm mut">Razem</span><div class="bign" style="font-size:32px">${C.fmtH(tot)} h</div></div></div>
+    <div class="row" style="margin:8px 0"><div><label for="dcD">Dzień</label><input type="date" id="dcD" value="${day}"></div></div>
+    ${lv ? `<div class="card" style="background:var(--ys);border-color:var(--y)"><b>${esc(C.LEAVE[lv.type] ? C.LEAVE[lv.type].n : lv.type)}</b></div>` : ''}
+    ${sess || '<p class="mut">Brak odbić w tym dniu.</p>'}
+    <div class="card dadd"><b>+ Dodaj wejście</b>
+      <div class="row"><div><label for="dcF">Od</label><input type="time" id="dcF" value="${isToday && !ss.length ? hm(Date.now()) : '07:00'}"></div><div><label for="dcT">Do (puste = trwa)</label><input type="time" id="dcT" value="${isToday ? '' : '15:00'}"></div></div>
+      <label for="dcS">Budowa / oddział</label><select id="dcS">${siteOptions(ss.length ? ss[ss.length - 1].site : (p.defSite || ''))}</select>
+      <label for="dcN">Uwaga</label><input id="dcN" placeholder="np. telefon do odbijania był na innej budowie">
+      <button class="pri" id="dcAdd" style="margin-top:10px;width:100%">Dodaj</button></div>
+    ${ss.length > 1 ? `<label for="dcAll">Zmień budowę dla całego dnia</label><div class="row"><div><select id="dcAll">${siteOptions('')}</select></div><div style="flex:0 0 auto"><button id="dcAllOk">Zmień</button></div></div>` : ''}
+    <details class="card"><summary><b>Historia zmian</b> <span class="sm mut">(${hl.length})</span></summary>${histHtml(hl)}</details>
+    <div class="row" style="margin-top:14px"><button id="dcClose">Zamknij</button></div>`);
+  clearTimeout(modTimer); $('mod').onclick = null;
+  const again = () => dayCard(empId, day);
+  const ts = (hhmm) => { const [Y, M, Dd] = day.split('-').map(Number), [h, mi] = hhmm.split(':').map(Number); return new Date(Y, M - 1, Dd, h, mi).getTime(); };
+  const mk = (type, t, site, note) => ({ id: 'r' + uid(), ts: t, emp: empId, type, card: '', lat: '', lng: '', acc: '', site, siteMode: site ? 'reka' : 'brak', src: 'admin', note: note || 'dopisane przez szefa' });
+  $('dcClose').onclick = () => { closeMod(); render(); };
+  $('dcD').onchange = e => e.target.value && dayCard(empId, e.target.value);
+  $('mod').querySelectorAll('[data-po]').forEach(b => b.onclick = () => { const o = Object.assign({}, D.odbicia.find(x => x.id === b.dataset.po)); o.ts = Number(o.ts); o._back = again; punchForm(o); });
+  $('mod').querySelectorAll('[data-ssite]').forEach(sel => sel.onchange = guard(async () => {
+    const s = ss[Number(sel.dataset.ssite)];
+    for (const o of [s.in, s.out].filter(Boolean)) {
+      const r = Object.assign({}, D.odbicia.find(x => x.id === o.id)); r.site = sel.value; r.siteMode = sel.value ? 'reka' : 'brak';
+      if (!/budowa zmieniona/.test(r.note || '')) r.note = (r.note ? r.note + ' · ' : '') + 'budowa zmieniona przez szefa';
+      await save('odbicia', r);
+    }
+    toast('Zmieniono budowę'); again();
+  }));
+  if ($('dcAllOk')) $('dcAllOk').onclick = guard(async () => {
+    for (const o of ps) { const r = Object.assign({}, D.odbicia.find(x => x.id === o.id)); r.site = $('dcAll').value; r.siteMode = r.site ? 'reka' : 'brak';
+      if (!/budowa zmieniona/.test(r.note || '')) r.note = (r.note ? r.note + ' · ' : '') + 'budowa zmieniona przez szefa'; await save('odbicia', r); }
+    toast('Zmieniono budowę dla całego dnia'); again();
+  });
+  $('mod').querySelectorAll('[data-chg]').forEach(b => b.onclick = guard(async () => {
+    const i = Number(b.dataset.chg), s = ss[i], t = $('dcCT' + i).value, ns = $('dcCS' + i).value;
+    if (!t) return toast('Wpisz godzinę zmiany');
+    if (ns === s.site) return toast('Wybierz inną budowę niż obecna');
+    const v = ts(t), end = s.out ? s.out.ts : Date.now();
+    if (!(v > s.in.ts && v < end)) return toast('Godzina zmiany musi być między wejściem (' + hm(s.in.ts) + ') a ' + (s.out ? 'wyjściem (' + hm(s.out.ts) + ')' : 'teraz'));
+    b.textContent = 'Zapisuję…';
+    await save('odbicia', mk('out', v, s.site, 'zmiana budowy'));
+    await save('odbicia', mk('in', v + 1000, ns, 'zmiana budowy'));
+    if (s.out) { const r = Object.assign({}, D.odbicia.find(x => x.id === s.out.id)); r.site = ns; r.siteMode = ns ? 'reka' : 'brak'; await save('odbicia', r); }
+    toast('Zapisano zmianę budowy'); again();
+  }));
+  $('mod').querySelectorAll('[data-addout]').forEach(b => b.onclick = guard(async () => {
+    const s = ss[Number(b.dataset.addout)];
+    const t = $('dcO' + b.dataset.addout).value; if (!t) return toast('Wpisz godzinę wyjścia');
+    const v = ts(t); if (s.in && v <= s.in.ts) return toast('Wyjście musi być po wejściu');
+    await save('odbicia', mk('out', v, s.site, 'wyjście dopisane przez szefa')); toast('Zapisano'); again();
+  }));
+  $('mod').querySelectorAll('[data-addin]').forEach(b => b.onclick = guard(async () => {
+    const s = ss[Number(b.dataset.addin)];
+    const t = $('dcI' + b.dataset.addin).value; if (!t) return toast('Wpisz godzinę wejścia');
+    const v = ts(t); if (s.out && v >= s.out.ts) return toast('Wejście musi być przed wyjściem');
+    await save('odbicia', mk('in', v, s.site, 'wejście dopisane przez szefa')); toast('Zapisano'); again();
+  }));
+  $('dcAdd').onclick = guard(async () => {
+    const f = $('dcF').value, t = $('dcT').value, site = $('dcS').value, note = $('dcN').value.trim() || 'dopisane przez szefa';
+    if (!f) return toast('Wpisz godzinę wejścia');
+    const a = ts(f), b = t ? ts(t) : 0;
+    if (b && b <= a) return toast('Godzina „do” musi być po „od”');
+    if (!b && !isToday) return toast('Wpisz też godzinę „do” – to nie jest dzisiejszy dzień');
+    if (ss.some(s => s.in && (s.out || s.active) && a < (s.out ? s.out.ts : Date.now()) && (b || Date.now()) > s.in.ts)) return toast('Ten czas nachodzi na istniejące odbicie – popraw godziny');
+    $('dcAdd').textContent = 'Zapisuję…';
+    await save('odbicia', mk('in', a, site, note));
+    if (b) await save('odbicia', mk('out', b, site, note));
+    toast('Dodano'); again();
+  });
 }
 function punchForm(o, isNew) {
   const d = new Date(o.ts);
@@ -1271,7 +1417,7 @@ function punchForm(o, isNew) {
     <div class="row" style="margin-top:16px">${isNew ? '' : '<button class="dan" id="qDel">Usuń</button>'}<button id="qCan">Anuluj</button><button class="pri" id="qOk">Zapisz</button></div>`);
   clearTimeout(modTimer); $('mod').onclick = null;
   $('qCan').onclick = closeMod;
-  if ($('qDel')) $('qDel').onclick = guard(async () => { if (!confirmIn('qDel')) return; await del('odbicia', o.id); closeMod(); rOdb(); });
+  if ($('qDel')) $('qDel').onclick = guard(async () => { if (!confirmIn('qDel')) return; await del('odbicia', o.id); closeMod(); render(); if (o._back) o._back(); });
   $('qOk').onclick = guard(async () => {
     const note = $('qN').value.trim(); if (!note) return toast('Wpisz uwagę – dlaczego poprawiasz');
     const [Y, M, Dd] = $('qD').value.split('-').map(Number), [h, mi] = $('qH').value.split(':').map(Number);
@@ -1281,7 +1427,7 @@ function punchForm(o, isNew) {
     if (isNew) o.siteMode = o.site ? 'reka' : 'brak';
     if (changed) { o.src = 'admin'; if (o.site) o.siteMode = 'reka'; }
     $('qOk').textContent = 'Zapisuję…';
-    await save('odbicia', o); closeMod(); rOdb(); toast('Zapisano');
+    const back = o._back; delete o._back; await save('odbicia', o); closeMod(); render(); toast('Zapisano'); if (back) back();
   });
 }
 
@@ -1650,7 +1796,9 @@ function rUst() {
 }
 
 /* ================= PORTAL PRACOWNIKA (link na prywatny telefon) ================= */
-const portalApi = new URLSearchParams(location.search).get('api');
+const portalApi = (() => { const q = new URLSearchParams(location.search).get('api');
+  if (q) { store.set('portal_api', q); return q; }
+  return !cfg ? store.get('portal_api', null) : null; })(); // ikonka na ekranie telefonu może otworzyć stronę bez ?api=
 let E = null; // { id, ph, data }
 async function eapi(body) {
   const r = await fetch(portalApi, { method: 'POST', body: JSON.stringify(body), redirect: 'follow' });
@@ -1704,19 +1852,88 @@ async function portalLoad() {
     ePage(`<p>Brak połączenia z serwerem. Sprawdź internet.</p><button id="eRe">Spróbuj ponownie</button>`); $('eRe').onclick = portalLoad;
   }
 }
+let eTab = 'pulpit', eMon = C.ymd(new Date()).slice(0, 7), eTimer = 0;
+const E_ICO = {
+  pulpit: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  pow: '<path d="M18 16v-5a6 6 0 0 0-12 0v5l-2 2h16z"/><path d="M10 21h4"/>',
+  obec: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  url: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  konto: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/>'
+};
+const hmF = h => { const t = Math.round(h * 60); return Math.floor(t / 60) + 'h ' + (t % 60) + 'm'; };
+function ePortalNotes(j) {
+  const P = x => { try { return x ? JSON.parse(x) : null; } catch (e) { return null; } };
+  const out = [], seen = {};
+  (j.notes || []).forEach(n => { const b = P(n.before), a = P(n.after); if (!a || !b || b.status !== 'wniosek' || a.status === 'wniosek') return;
+    seen[n.id] = 1; out.push({ ts: n.ts, ok: a.status !== 'odrzucony', from: a.from, to: a.to }); });
+  j.urlopy.filter(l => l.created && l.status !== 'wniosek' && !seen[l.id]).forEach(l => out.push({ ts: 0, ok: l.status !== 'odrzucony', from: l.from, to: l.to, reply: l.reply }));
+  j.urlopy.forEach(l => { const o = out.find(x => x.from === l.from && x.to === l.to); if (o && l.reply) o.reply = l.reply; });
+  return out.sort((x, y) => (y.ts || 0) - (x.ts || 0) || (x.from < y.from ? 1 : -1));
+}
+function agoTxt(ts) { if (!ts) return ''; const d = Math.floor((Date.now() - ts) / 864e5); return d <= 0 ? 'dziś' : d === 1 ? 'wczoraj' : d + ' dni temu'; }
 function portalShow(j) {
   E.data = j; S.types = j.types; applyTypes();
-  const p = j.emp, all = j.urlopy, Y = new Date().getFullYear(), today = C.ymd(new Date());
-  const led = C.leaveLedger(p, all, Y)[Y], sp = C.usedSplit(p, all, Y, today);
-  const mine = all.filter(l => String(l.to) >= today || l.status).sort((a, b) => a.from < b.from ? -1 : 1).slice(-15);
-  ePage(`<p class="mut">${esc(p.name)} · <a href="#" id="eOut">wyloguj</a></p><h2>Mój urlop ${Y}</h2>
-    <div class="kpis"><div class="kpi"><b>${led.left}</b><span>zostało dni</span></div><div class="kpi"><b>${sp.plan}</b><span>zaplanowane</span></div><div class="kpi"><b>${sp.done}</b><span>wykorzystane</span></div><div class="kpi"><b>${led.naz} / 4</b><span>na żądanie</span></div></div>
-    <p class="sm mut">Przysługuje ${led.entitled} dni${led.carryIn ? ' + ' + led.carryIn + ' zaległego z poprzednich lat (do wykorzystania do 30 września)' : ''}. Zaplanowane urlopy są już odjęte.</p>
-    <button class="pri" id="eReq" style="width:100%;min-height:56px;font-size:18px">Złóż wniosek o urlop</button>
-    <h3>Moje urlopy i wnioski</h3>
-    ${mine.length ? mine.map(l => `<div class="card" style="margin:6px 0"><b>${dmy(l.from)}${l.to !== l.from ? ' – ' + dmy(l.to) : ''}</b> · ${esc(C.LEAVE[l.type] ? C.LEAVE[l.type].n : l.type)} (${esc(l.days)} dni) ${stTag(l)}${l.reply ? `<div class="sm">Szef: ${esc(l.reply)}</div>` : ''}</div>`).join('') : '<p class="mut">Brak zaplanowanych urlopów.</p>'}`);
-  $('eOut').onclick = e => { e.preventDefault(); store.set('emp_login', null); E = null; portalStart(); };
-  $('eReq').onclick = portalRequest;
+  clearInterval(eTimer);
+  const p = j.emp, first = String(p.name).split(' ')[0], Y = new Date().getFullYear(), today = C.ymd(new Date());
+  const notes = ePortalNotes(j), seenTs = Number(store.get('emp_seen_' + p.id, 0)), unread = notes.filter(n => n.ts > seenTs).length;
+  const set = C.empSettings(p, j.sets || {}), sites = Object.fromEntries((j.budowy || []).map(b => [b.id, b]));
+  const ps = (j.odbicia || []).map(o => Object.assign({}, o, { ts: Number(o.ts) }));
+  let body = '', eStart = 0;
+  if (eTab === 'pulpit') {
+    const tod = ps.filter(o => C.ymd(new Date(o.ts)) === today), ss = C.sessions(tod, Date.now(), set.round, set.clamp);
+    const act = ss.find(x => x.active), done = ss.reduce((a, x) => a + (x.active ? 0 : x.hours), 0);
+    const R = C.monthReport(p.id, Y, new Date().getMonth() + 1, ps, j.urlopy, sites, Date.now(), set.round, set.daily, set.clamp);
+    const led = C.leaveLedger(p, j.urlopy, Y)[Y];
+    body = `<h2 class="ehello">Cześć, ${esc(first)}</h2>
+      <div class="ecard ework">${act ? `<div class="sm" style="color:#178a33;font-weight:700">● W pracy od ${hm(act.in.ts)}${act.site && sites[act.site] ? ' · ' + esc(sites[act.site].name) : ''}</div><div class="etimer" id="eTimer">--:--:--</div>`
+        : tod.length ? `<div class="sm mut">Dziś przepracowane</div><div class="etimer">${hmF(done)}</div>` : `<div class="sm mut">Dziś</div><div class="etimer" style="font-size:34px;color:var(--mut)">Brak odbicia</div>`}
+        <p class="sm mut" style="margin:10px 0 0">Odbijasz się kartą na telefonie firmowym albo PIN-em na stanowisku. Tutaj tylko podgląd.</p></div>
+      <div class="etiles"><button class="ecard" data-go="obec"><span class="sm mut">Ten miesiąc</span><b>${hmF(R.sum.worked)}</b></button><button class="ecard" data-go="url"><span class="sm mut">Urlop – zostało</span><b>${led.left} dni</b></button></div>
+      ${unread ? `<button class="ecard enote" data-go="pow">🔔 Masz ${unread} ${unread === 1 ? 'nowe powiadomienie' : 'nowe powiadomienia'}</button>` : ''}`;
+    if (act) eStart = act.in.ts;
+  } else if (eTab === 'pow') {
+    store.set('emp_seen_' + p.id, Date.now());
+    body = `<h2>Powiadomienia</h2>${notes.length ? `<div class="ecard elist">${notes.map(n => `<div class="erow"><span class="eic ${n.ok ? 'ok' : 'no'}">${n.ok ? '✓' : '✕'}</span><div><div>Twój wniosek o urlop <b>${dmy(n.from)}${n.to !== n.from ? ' – ' + dmy(n.to) : ''}</b> ${n.ok ? 'został zaakceptowany' : 'został odrzucony'}.</div>${n.reply ? `<div class="sm">Szef: ${esc(n.reply)}</div>` : ''}<div class="sm mut">${agoTxt(n.ts)}</div></div></div>`).join('')}</div>` : '<div class="ecard eempty">🔔<p><b>Nie masz jeszcze żadnych powiadomień</b></p><p class="sm mut">Tu pojawią się decyzje o Twoich wnioskach urlopowych.</p></div>'}`;
+  } else if (eTab === 'obec') {
+    const [y, m] = eMon.split('-').map(Number);
+    const R = C.monthReport(p.id, y, m, ps, j.urlopy, sites, Date.now(), set.round, set.daily, set.clamp);
+    const actNow = C.sessions(ps.filter(o => C.ymd(new Date(o.ts)) === today), Date.now(), set.round, set.clamp).find(x => x.active);
+    const DN = ['Niedz.', 'Pon.', 'Wt.', 'Śr.', 'Czw.', 'Pt.', 'Sob.'];
+    body = `<div class="emon"><button id="eMp" aria-label="Poprzedni miesiąc">‹</button><b>${esc(monthTitle(eMon))}</b><button id="eMn" aria-label="Następny miesiąc" ${eMon >= today.slice(0, 7) ? 'disabled' : ''}>›</button></div>
+      <div class="ecard" style="text-align:center"><div class="sm mut">Czas łączny</div><div class="etimer">${hmF(R.sum.worked)}</div></div>
+      <div class="ecard elist">${R.rows.filter(r => eMon < today.slice(0, 7) || C.ymd(new Date(y, m - 1, r.d)) <= today).reverse().map(r => { const red = r.dow === 0 || r.hol;
+        const live = C.ymd(new Date(y, m - 1, r.d)) === today && actNow;
+        return `<div class="erow eday"><div class="edn${red ? ' red' : ''}"><b>${r.d}</b><span>${DN[r.dow]}</span></div><div style="flex:1">${live ? `<span class="tchp g">🕐 ${hm(actNow.in.ts)} – trwa</span>${actNow.site && sites[actNow.site] ? `<div class="sm mut">${esc(sites[actNow.site].name)}</div>` : ''}` : r.hours ? `<span class="tchp g">🕐 ${hmF(r.hours)}</span> <span class="sm mut">${r.first ? hm(r.first) : ''}–${r.last ? hm(r.last) : ''}</span>${r.sites.length ? `<div class="sm mut">${esc(r.sites.join(', '))}</div>` : ''}` : r.leave ? `<span class="tag y">${esc(C.LEAVE[r.leave.type] ? C.LEAVE[r.leave.type].n : r.leave.type)}</span>` : r.hol ? `<span class="sm" style="color:var(--r)">${esc(r.hol)}</span>` : '<span class="mut">Brak obecności</span>'}</div></div>`; }).join('')}</div>`;
+  } else if (eTab === 'url') {
+    const led = C.leaveLedger(p, j.urlopy, Y)[Y];
+    const tiles = [`<div class="ecard etile"><b>Wypoczynkowy</b><span class="sm mut">Pozostało</span><div><big>${led.left}</big> <span class="sm mut">z ${led.entitled + led.carryIn} dni</span></div><i style="--w:${Math.max(0, Math.min(100, (led.entitled + led.carryIn) ? led.left / (led.entitled + led.carryIn) * 100 : 0))}%"></i></div>`,
+      `<div class="ecard etile"><b>Na żądanie</b><span class="sm mut">Pozostało</span><div><big>${Math.max(0, 4 - led.naz)}</big> <span class="sm mut">z 4 dni</span></div><i style="--w:${(4 - led.naz) / 4 * 100}%"></i></div>`]
+      .concat(customTypes().filter(t => Number(t.lim) > 0).map(t => { const u = C.typeUsed(p, j.urlopy, t.id, Y), l = Number(t.lim); return `<div class="ecard etile"><b>${esc(t.n)}</b><span class="sm mut">Pozostało</span><div><big>${Math.max(0, l - u)}</big> <span class="sm mut">z ${l} ${l === 1 ? 'dnia' : 'dni'}</span></div><i style="--w:${Math.max(0, (l - u) / l * 100)}%"></i></div>`; }))
+      .concat([`<div class="ecard etile"><b>L4</b><span class="sm mut">Pozostało</span><div><big>∞</big></div></div>`]);
+    const mine = j.urlopy.slice().sort((a, b) => a.from < b.from ? -1 : 1);
+    const st = l => l.status === 'wniosek' ? '<span class="tag y">Czeka na akceptację</span>' : l.status === 'odrzucony' ? '<span class="tag r">Odrzucony</span>' : '<span class="tag g">Zaakceptowany</span>';
+    const item = l => `<div class="erow"><div style="flex:1"><b>${dmy(l.from)}${l.to !== l.from ? ' – ' + dmy(l.to) : ''}</b><div class="sm" style="color:var(--b)">${esc(C.LEAVE[l.type] ? C.LEAVE[l.type].n : l.type)}${l.days ? ' · ' + esc(l.days) + (Number(l.days) === 1 ? ' dzień' : ' dni') : ''}</div>${l.reply ? `<div class="sm">Szef: ${esc(l.reply)}</div>` : ''}</div>${st(l)}</div>`;
+    const up = mine.filter(l => String(l.to) >= today), past = mine.filter(l => String(l.to) < today).reverse().slice(0, 30);
+    body = `<div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0">Urlopy</h2><button class="pri" id="eReq">+ Dodaj wniosek</button></div>
+      <div class="etiles4">${tiles.join('')}</div>
+      <h3>Nadchodzące</h3><div class="ecard elist">${up.length ? up.map(item).join('') : '<p class="mut" style="margin:0">Brak zaplanowanych urlopów.</p>'}</div>
+      <h3>Minione</h3><div class="ecard elist">${past.length ? past.map(item).join('') : '<p class="mut" style="margin:0">Brak.</p>'}</div>`;
+  } else {
+    body = `<h2>Konto</h2><div class="ecard" style="text-align:center"><div style="display:flex;justify-content:center;margin-bottom:8px">${av(p.name).replace('class="av"', 'class="av" style="width:72px;height:72px;font-size:26px"')}</div><b style="font-size:20px">${esc(p.name)}</b><p class="sm mut">FHU „Ele-and” s.c.</p>
+      <button id="eOut" style="width:100%;margin-top:10px">Wyloguj</button></div>
+      <p class="sm mut">PIN zmienia szef. Jeśli coś się nie zgadza w godzinach lub urlopach – powiedz szefowi.</p>`;
+  }
+  const tabs = [['pulpit', 'Pulpit'], ['pow', 'Powiadomienia'], ['obec', 'Obecności'], ['url', 'Urlopy'], ['konto', 'Konto']];
+  $('emp').innerHTML = `<div class="ehead"><img class="logo" src="logo.png" alt="" onerror="this.remove()"><button id="eRef" aria-label="Odśwież">↻</button></div>${body}
+    <nav class="enav">${tabs.map(([k, n]) => `<button data-et="${k}" class="${k === eTab ? 'on' : ''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${E_ICO[k]}</svg>${k === 'pow' && unread && eTab !== 'pow' ? '<em></em>' : ''}<span>${n}</span></button>`).join('')}</nav>`;
+  $('emp').querySelectorAll('[data-et]').forEach(b => b.onclick = () => { eTab = b.dataset.et; portalShow(E.data); window.scrollTo(0, 0); });
+  $('emp').querySelectorAll('[data-go]').forEach(b => b.onclick = () => { eTab = b.dataset.go; portalShow(E.data); window.scrollTo(0, 0); });
+  $('eRef').onclick = portalLoad;
+  if (eStart) { const f = () => { const el = document.getElementById('eTimer'); if (!el) return clearInterval(eTimer); const t = Math.max(0, Math.floor((Date.now() - eStart) / 1000)); el.textContent = [Math.floor(t / 3600), Math.floor(t / 60) % 60, t % 60].map(C.pad).join(':'); }; f(); eTimer = setInterval(f, 1000); }
+  if ($('eOut')) $('eOut').onclick = () => { clearInterval(eTimer); store.set('emp_login', null); E = null; eTab = 'pulpit'; portalStart(); };
+  if ($('eReq')) $('eReq').onclick = portalRequest;
+  if ($('eMp')) $('eMp').onclick = () => { const [y, m] = eMon.split('-').map(Number), d = new Date(y, m - 2, 1); eMon = d.getFullYear() + '-' + C.pad(d.getMonth() + 1); portalShow(E.data); };
+  if ($('eMn') && !$('eMn').disabled) $('eMn').onclick = () => { const [y, m] = eMon.split('-').map(Number), d = new Date(y, m, 1); eMon = d.getFullYear() + '-' + C.pad(d.getMonth() + 1); portalShow(E.data); };
 }
 function portalRequest() {
   const p = E.data.emp, today = C.ymd(new Date());
@@ -1747,7 +1964,7 @@ function portalRequest() {
     $('rOk').textContent = 'Wysyłam…';
     await eapi({ action: 'emp_request', emp: E.id, ph: E.ph, request: { id: 'w' + uid(), type: $('rT').value, from: $('rF').value, to: $('rTo').value, days: n, note: $('rN').value.trim() } });
     toast('Wniosek wysłany – szef dostał powiadomienie', 5000);
-    portalLoad();
+    eTab = 'url'; portalLoad();
   });
 }
 

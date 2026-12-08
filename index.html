@@ -7,6 +7,9 @@
 <title>Czas pracy Ele-and</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Czas pracy">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <style>
 /* VOICE: rzeczowe narzędzie warsztatowe, jak tablica odbić przy wejściu na budowę
    IDEA: zegar odbić – duży czas, jedna karta, jedno potwierdzenie
@@ -121,6 +124,11 @@ table.absw{border-collapse:collapse;width:100%;min-width:340px;table-layout:fixe
 .mlist button{display:flex;align-items:center;gap:14px;width:100%;background:none;border:0;border-top:1px solid var(--line);border-radius:0;min-height:58px;font-size:17px;text-align:left;padding:8px 2px}.mlist button svg{width:24px;height:24px;flex:none}.mlist button span{flex:1}.mlist button i{font-style:normal;color:var(--mut);font-size:20px}
 .ecards{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px}.ecard .e3{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:8px;margin-top:10px}.ecard .e3 b{display:block;font-size:17px}
 .seg button.on{border:1px solid var(--line)}
+.prow[data-day]{cursor:pointer}.lnk{background:none;border:0;padding:0;min-height:0;font:inherit;font-weight:700;color:inherit;text-align:left}
+.dch{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.dsess{background:var(--soft);border-radius:14px;padding:12px;margin:10px 0}.dsh{display:flex;justify-content:space-between;margin-bottom:8px}
+.dst{display:flex;align-items:flex-end;gap:10px;margin-bottom:8px}.dst>div{display:flex;flex-direction:column;gap:3px}.dst .tchp{font-size:20px;padding:8px 14px;border:0;min-height:0}
+.dadd{margin-top:10px}.chg{margin-top:8px;background:#fff;border-radius:10px;padding:8px 10px}.chg summary{cursor:pointer}.hist{border-top:1px solid var(--line);padding:10px 0}.hist .who{margin-bottom:6px}.hact{margin:4px 0}.hrow{font-size:15px;margin:2px 0}.hg{color:#178a33}.hy{color:#a77d00}.hr{color:var(--r)}.dsess .tchp{background:#fff}.dsess .tchp.g{background:#e3f6e6}.tadd{display:flex;gap:6px;align-items:center}.tadd input{width:auto;min-width:110px}
 .tchip{min-height:32px;padding:2px 10px;border-radius:8px;font-variant-numeric:tabular-nums;font-weight:700}
 
 /* ===== wygląd v32: jasne karty, awatary, dolny pasek (telefon), nowy ekran terminala ===== */
@@ -170,6 +178,44 @@ table.absw{border-collapse:collapse;width:100%;min-width:340px;table-layout:fixe
 @media(prefers-reduced-motion:no-preference){.tap .ring i{animation:pr 2.4s infinite}.tap .ring i:nth-child(2){animation-delay:.8s}.tap .ring i:nth-child(3){animation-delay:1.6s}@keyframes pr{0%{transform:scale(1);opacity:.55}100%{transform:scale(1.55);opacity:0}}}
 .taptxt{text-align:center;font-size:22px;font-weight:700;line-height:1.25}
 .taptxt small{display:block;font-weight:400;font-size:15px;color:var(--mut);margin-top:6px}
+
+/* stanowisko komputerowe – mocniejsze kolory (stare ekrany) */
+#term.pcmode{background:linear-gradient(180deg,#f3e7d3 0%,#faf3e7 60%,#fff 100%);color:#1a140c}
+#term.pcmode .hlogo{filter:saturate(1.6) contrast(1.35) brightness(.82)}
+#term.pcmode .clock .greet{color:#5a4322;font-weight:700}
+#term.pcmode .clock b{color:#1a140c}
+#term.pcmode .clock #ckd{color:#3a2f20;font-weight:600}
+#pcBox{display:flex;flex-direction:column;align-items:center;margin:3vh auto 2vh;gap:6px}
+.pcring{position:relative;width:min(52vw,210px);aspect-ratio:1;border-radius:50%;border:0;padding:0;background:linear-gradient(160deg,#94744a,#5a4322);color:#fff;display:grid;place-items:center;box-shadow:0 14px 34px rgba(90,67,34,.45),inset 0 2px 0 rgba(255,255,255,.18);cursor:pointer}
+.pcring:hover{filter:brightness(1.07)}.pcring:active{transform:scale(.97)}
+.pcring svg{width:42%;height:42%}
+.pcring i{position:absolute;inset:0;border-radius:50%;border:3px solid #5a4322;opacity:0;pointer-events:none}
+@media(prefers-reduced-motion:no-preference){.pcring i{animation:pr 2.6s infinite}.pcring i:nth-child(2){animation-delay:1.3s}}
+.pcname{font-size:26px;font-weight:800;color:#1a140c;margin-top:12px}
+.pcsub{font-size:17px;color:#3a2f20}
+.pcsite{font-size:14px;color:#5a4322;margin:10px 0 0}
+
+/* portal pracownika */
+#emp{padding-bottom:96px!important;background:var(--pbg)}
+body:has(#emp:not(.hide)){background:var(--pbg)}
+.ehead{display:flex;justify-content:space-between;align-items:center;margin:0 0 6px}.ehead .logo{height:38px}.ehead button{min-height:40px;width:44px;padding:0;font-size:18px}
+.ehello{font-size:28px;margin:8px 0 14px}
+.ecard{display:block;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin:0 0 12px;box-shadow:var(--sh);font:inherit;color:inherit}
+.ework{text-align:center;padding:22px 16px}.etimer{font-size:44px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.1;margin:4px 0}
+.etiles{display:grid;grid-template-columns:1fr 1fr;gap:12px}.etiles .ecard b{display:block;font-size:22px;margin-top:4px}
+.enote{text-align:center;font-weight:600;background:var(--ys);border-color:var(--y)}
+.etiles4{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0 6px}
+.etile{margin:0;position:relative;overflow:hidden}.etile b{display:block}.etile big{font-size:32px;font-weight:800}
+.etile i{display:block;height:6px;border-radius:3px;background:var(--line);margin-top:8px;position:relative}.etile i::after{content:'';position:absolute;left:0;top:0;bottom:0;width:var(--w);border-radius:3px;background:var(--b)}
+.elist{padding:4px 16px}.erow{display:flex;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}.erow:last-child{border-bottom:0}
+.eic{flex:none;width:38px;height:38px;border-radius:50%;display:grid;place-items:center;font-weight:800;color:#fff}.eic.ok{background:#13a538}.eic.no{background:var(--r)}
+.eempty{text-align:center;padding:36px 16px;font-size:28px}.eempty p{font-size:16px;margin:6px 0}
+.emon{display:flex;align-items:center;justify-content:center;gap:18px;margin:6px 0 12px}.emon b{font-size:20px;min-width:170px;text-align:center}.emon button{min-height:44px;width:48px;padding:0;font-size:24px}
+.eday{align-items:flex-start}.edn{flex:none;width:54px;border:1px solid var(--line);border-radius:10px;text-align:center;padding:4px 0;line-height:1.15}.edn b{display:block;font-size:20px}.edn span{font-size:12px;color:var(--mut)}.edn.red b,.edn.red span{color:var(--r)}
+.enav{position:fixed;left:0;right:0;bottom:0;z-index:15;display:flex;background:var(--card);border-top:1px solid var(--line);padding:6px 2px calc(6px + env(safe-area-inset-bottom))}
+.enav button{flex:1;background:none;border:0;min-height:54px;padding:2px 0;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11.5px;color:var(--mut);position:relative;border-radius:0}
+.enav button svg{width:24px;height:24px}.enav button.on{color:var(--b);font-weight:700}
+.enav em{position:absolute;top:4px;left:calc(50% + 6px);width:10px;height:10px;border-radius:50%;background:#2f7cf6}
 </style>
 </head>
 <body>
