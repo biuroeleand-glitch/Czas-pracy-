@@ -533,7 +533,7 @@ function rDzis() {
   const tp = D.odbicia.filter(o => C.ymd(new Date(o.ts)) === today).sort((a, b) => b.ts - a.ts);
   const in30 = C.ymd(new Date(Date.now() + 30 * 864e5));
   const soon = D.urlopy.filter(l => !l.status && String(l.to) >= today && String(l.from) <= in30).sort((a, b) => a.from < b.from ? -1 : 1);
-  const expDocs = activeEmps().flatMap(p => docsOf(p).concat(p.contract === 'okr' && p.cEnd ? [{ n: 'Umowa na czas określony', d: String(p.cEnd) }] : []).filter(d => d.d && daysLeft(d.d) <= 30).map(d => ({ p, d, left: daysLeft(d.d) })))
+  const expDocs = activeEmps().flatMap(p => docsOf(p).concat(p.contract === 'okr' && p.cEnd ? [{ n: 'Umowa na czas określony', d: String(p.cEnd) }] : []).filter(d => d.d && daysLeft(d.d) <= Math.max(30, Number(d.r) || 30)).map(d => ({ p, d, left: daysLeft(d.d) })))
     .concat((D.pojazdy || []).filter(v => Number(v.active) !== 0 && v.to && daysLeft(String(v.to)) <= 30).map(v => ({ p: { name: v.car + (v.reg ? ' ' + v.reg : '') }, d: { n: v.kind, d: String(v.to) }, left: daysLeft(String(v.to)) })))
     .concat((D.sprzet || []).filter(e => Number(e.active) !== 0 && e.validTo && daysLeft(String(e.validTo)) <= 30).map(e => ({ p: { name: e.name + (e.serial ? ' nr ' + e.serial : '') }, d: { n: 'wzorcowanie', d: String(e.validTo) }, left: daysLeft(String(e.validTo)) })))
     .sort((a, b) => a.left - b.left);
@@ -1516,9 +1516,9 @@ function firstCarry(p) { const L = C.jp(p.limits), ks = Object.keys(L).map(Numbe
 function empForm(p, isNew) {
   let cards = String(p.cards || '').split(/\s+/).filter(Boolean);
   let docs = docsOf(p);
-  const readDocs = () => { docs = [...$('dList').querySelectorAll('.drow')].map(r => ({ n: r.querySelector('.dn').value.trim(), d: r.querySelector('.dd').value })).filter(d => d.n || d.d); };
+  const readDocs = () => { docs = [...$('dList').querySelectorAll('.drow')].map(r => ({ n: r.querySelector('.dn').value.trim(), d: r.querySelector('.dd').value, r: Number(r.querySelector('.dr').value) || 30 })).filter(d => d.n || d.d); };
   const drawDocs = () => {
-    $('dList').innerHTML = docs.map((d, i) => `<div class="drow"><input class="dn" list="docPre" value="${esc(d.n)}" placeholder="np. Uprawnienia SEP E"><input class="dd" type="date" value="${esc(d.d || '')}"><button class="dan" data-di="${i}" aria-label="Usuń">✕</button></div>`).join('') || '<p class="sm mut">Brak wpisów.</p>';
+    $('dList').innerHTML = docs.map((d, i) => `<div class="drow"><input class="dn" list="docPre" value="${esc(d.n)}" placeholder="np. Uprawnienia SEP E"><input class="dd" type="date" value="${esc(d.d || '')}"><select class="dr" aria-label="Przypomnij wcześniej" title="Pierwsze przypomnienie">${[30, 60, 90, 180].map(v => `<option value="${v}" ${(Number(d.r) || 30) === v ? 'selected' : ''}>${v === 30 ? '30 dni' : v === 60 ? '2 mies.' : v === 90 ? '3 mies.' : '6 mies.'}</option>`).join('')}</select><button class="dan" data-di="${i}" aria-label="Usuń">✕</button></div>`).join('') || '<p class="sm mut">Brak wpisów.</p>';
     $('dList').querySelectorAll('button[data-di]').forEach(b => b.onclick = () => { readDocs(); docs.splice(+b.dataset.di, 1); drawDocs(); });
   };
   const drawCards = () => {
@@ -1533,7 +1533,7 @@ function empForm(p, isNew) {
     <button id="cScan">Dodaj kartę – przyłóż do telefonu</button>
     <p id="cMsg" class="sm mut"></p>
     <h3>Uprawnienia, badania, szkolenia</h3>
-    <p class="sm mut">Data = do kiedy ważne. Przypomnienie mailem 30, 14 i 7 dni przed końcem.</p>
+    <p class="sm mut">Data = do kiedy ważne. Lista obok = kiedy pierwsze przypomnienie (30 dni, 2, 3 lub 6 miesięcy przed); potem mailem jeszcze 30, 14 i 7 dni przed końcem.</p>
     <div id="dList"></div><datalist id="docPre">${DOC_PRESETS.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
     <button id="dAdd">+ Dodaj uprawnienie / badanie</button>
     <h3>Umowa</h3>
