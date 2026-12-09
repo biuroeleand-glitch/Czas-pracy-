@@ -541,6 +541,7 @@ function rDzis() {
   const openOld = activeEmps().map(p => { const ps = D.odbicia.filter(o => o.emp === p.id); return C.sessions(ps, Date.now()).filter(x => x.missing && x.day > C.ymd(new Date(Date.now() - 31 * 864e5))).map(x => ({ p, x })); }).flat();
   const inW = stat.filter(x => x.inNow), onL = stat.filter(x => x.lv), none = stat.filter(x => x.none && C.isWorkday(new Date()));
   $('pm').innerHTML = `<div class="hello">👋 Cześć, ${esc(S.bossName || 'Mateusz')}</div><p class="mut" style="margin:0 0 12px">${esc(new Date().toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}</p>
+    ${(() => { const md = today.slice(5), bd = activeEmps().filter(p => String(p.birth || '').slice(5, 10) === md); return bd.length ? `<div class="card" style="background:#fff4d6;border-color:#e8c46a;font-size:18px">🎂 Dziś urodziny: ${bd.map(p => { const a = new Date().getFullYear() - Number(String(p.birth).slice(0, 4)), r = a % 10 === 0 || a === 18 || a === 25; return `<b>${esc(p.name)}</b> – ${a}. urodziny${r ? ' <span class="tag r">🎉 okrągłe</span>' : ''}`; }).join('; ')}</div>` : ''; })()}
     <div class="card team"><div class="th"><b>Zespół dzisiaj</b></div>
       <div class="tw"><div><span class="dot g"></span> W pracy<div class="bign">${inW.length} <span class="mut" style="display:inline;font-size:18px;font-weight:500">z ${stat.length}</span></div></div><div class="stack">${inW.map(x => av(x.p.name)).join('')}</div></div>
       <div class="tiles"><div class="tile"><span class="dot y"></span> Na urlopie / L4<b>${onL.length}</b><div class="sm mut">${onL.map(x => esc(x.p.name.split(' ')[0])).join(', ')}</div></div>
@@ -1540,6 +1541,9 @@ function empForm(p, isNew) {
     <div><label for="eCs">Od</label><input id="eCs" type="date" value="${esc(p.cStart || '')}"></div>
     <div id="eCeBox"><label for="eCe">Do (koniec umowy)</label><input id="eCe" type="date" value="${esc(p.cEnd || '')}"></div></div>
     <p class="sm mut">Przy umowie na czas określony urlop liczy się tylko do końca umowy. Po przedłużeniu wpisz nową datę – urlop przeliczy się sam. Przypomnienie o końcu umowy przyjdzie mailem miesiąc wcześniej.</p>
+    <h3>Urodziny</h3>
+    <div class="row"><div><label for="eBd">Data urodzenia</label><input id="eBd" type="date" value="${esc(p.birth || '')}"></div></div>
+    <p class="sm mut">Przypomnienie w codziennym mailu 14 dni wcześniej (codziennie aż do dnia urodzin); w dniu urodzin – na ekranie Dziś.</p>
     <h3>Urlop</h3>
     <div class="row"><div><label for="eL">Wymiar urlopu ${new Date().getFullYear()} (20 lub 26 dni)</label><input id="eL" type="number" inputmode="numeric" value="${esc(C.limitsFor(p, new Date().getFullYear()).wyp)}"></div>
     <div><label for="eCar">Zaległy urlop na start (dni)</label><input id="eCar" type="number" inputmode="numeric" value="${esc(firstCarry(p))}"></div>
@@ -1588,7 +1592,7 @@ function empForm(p, isNew) {
     { const c = C.jp(p.cfg); c.start = $('eSt').value || ''; c.round = $('eRo').value; c.quiet = $('eQ').checked ? 1 : 0;
       if (!c.start) delete c.start; if (c.round === '') delete c.round; if (!c.quiet) delete c.quiet;
       p.cfg = Object.keys(c).length ? JSON.stringify(c) : ''; }
-    Object.assign(p, { contract: $('eCt').value, cStart: $('eCs').value, cEnd: $('eCt').value === 'okr' ? $('eCe').value : '', limits: JSON.stringify(L) });
+    Object.assign(p, { birth: $('eBd').value, contract: $('eCt').value, cStart: $('eCs').value, cEnd: $('eCt').value === 'okr' ? $('eCe').value : '', limits: JSON.stringify(L) });
     Object.assign(p, { name, pin: newPin, cards: cards.join(' '), docs: JSON.stringify(docs), leaveDays: Number($('eL').value) || 26, rate: Number($('eR').value) || 0, active: $('eA').checked ? 1 : 0 });
     stop(); $('eOk').textContent = 'Zapisuję…';
     await save('pracownicy', p);
