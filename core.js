@@ -288,7 +288,7 @@
       crewAll[k] = (crewAll[k] || 0) + v; if (k !== KONS) crewSites[k] = (crewSites[k] || 0) + v;
     }));
     const sum = o => Object.values(o).reduce((a, b) => a + b, 0);
-    const rows = {}, F = ['praca', 'opel', 'ford', 'auta', 'ogolne', 'material', 'stale', 'podjazdy', 'przychod', 'podatek'];
+    const rows = {}, F = ['praca', 'opel', 'ford', 'auta', 'ogolne', 'material', 'gruz', 'sprz', 'stale', 'podjazdy', 'przychod', 'podatek'];
     const add = (k, f, v) => { if (!v) return; const r = rows[k] = rows[k] || F.reduce((o, x) => (o[x] = 0, o), {}); r[f] += v; };
     const spread = (shares, f, amt) => { const t = sum(shares); if (!amt) return; if (!t) { add(UNAL, f, amt); return; } Object.keys(shares).forEach(k => add(k, f, amt * shares[k] / t)); };
     const det = { praca: [], auta: [], ogolne: [], kons: [] };
@@ -327,14 +327,17 @@
     const pod = (c.podjazdy || []).filter(x => String(x.date).slice(0, 7) === ym);
     add(KONS, 'podjazdy', pod.reduce((a, x) => a + (Number(x.amount) || 0), 0));
     // 5. bezpośrednie koszty budów i przychody
-    (c.koszty || []).filter(x => x.month === ym && (x.kind === 'budowa' || x.kind === 'przychod')).forEach(x => {
+    (c.koszty || []).filter(x => x.month === ym && ['budowa', 'gruz', 'sprz', 'podb', 'przychod'].indexOf(x.kind) >= 0).forEach(x => {
       const k = x.target === KONS ? KONS : key(x.target);
       if (x.kind === 'budowa') add(k, 'material', Number(x.amount) || 0);
+      else if (x.kind === 'gruz') add(k, 'gruz', Number(x.amount) || 0);
+      else if (x.kind === 'sprz') add(k, 'sprz', Number(x.amount) || 0);
+      else if (x.kind === 'podb') add(k, 'podatek', Number(x.amount) || 0);
       else { add(k, 'przychod', Number(x.amount) || 0); add(k, 'podatek', Number(x.tax) || 0); }
     });
     const nameOf = k => k === KONS ? 'Konserwacja Oświecenia' : k === NONE ? 'Bez budowy (odbicia bez lokalizacji)' : k === UNAL ? 'Nieprzypisane (brak dni ekipy w miesiącu)' : (siteById[k] ? siteById[k].name : '(usunięta budowa)');
     const list = Object.keys(rows).map(k => {
-      const r = rows[k], koszt = r.praca + r.opel + r.ford + r.auta + r.ogolne + r.material + r.stale + r.podjazdy;
+      const r = rows[k], koszt = r.praca + r.opel + r.ford + r.auta + r.ogolne + r.material + r.gruz + r.sprz + r.stale + r.podjazdy;
       return Object.assign({ id: k, name: nameOf(k), koszt, zysk: r.przychod - koszt, netto: r.przychod - koszt - r.podatek, dni: crewAll[k] || 0 }, r);
     }).sort((a, b) => a.id === KONS ? 1 : b.id === KONS ? -1 : b.koszt - a.koszt);
     const tot = list.reduce((o, r) => { ['koszt', 'zysk', 'netto', 'dni'].concat(F).forEach(f => { o[f] = (o[f] || 0) + (r[f] || 0); }); return o; }, { name: 'Razem' });

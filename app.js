@@ -786,7 +786,7 @@ const zl = v => C.zl(v) + ' zł';
 let kView = 'rozl', kMonth = (() => { const d = new Date(); return d.getFullYear() + '-' + C.pad(d.getMonth() + 1); })(), kSite = '';
 function carRules() { try { return JSON.parse(S.carRules || '{}') || {}; } catch (e) { return {}; } }
 function costCtx() { return { emps: D.pracownicy, sites: D.budowy, punches: D.odbicia, stale: D.stale, koszty: D.koszty, podjazdy: D.podjazdy, pojazdy: D.pojazdy, carRules: carRules(), now: Date.now() }; }
-const KCOLS = [['dni', 'Dni ekipy'], ['praca', 'Praca'], ['opel', 'Opel'], ['ford', 'Ford'], ['ogolne', 'Ogólne'], ['material', 'Materiały'], ['stale', 'Konserw. własne'], ['podjazdy', 'Podjazdy'], ['koszt', 'Koszty'], ['przychod', 'Przychód'], ['zysk', 'Zysk przed pod.'], ['podatek', 'Podatek'], ['netto', 'Zysk na czysto']];
+const KCOLS = [['dni', 'Dni ekipy'], ['praca', 'Praca'], ['opel', 'Opel'], ['ford', 'Ford'], ['ogolne', 'Ogólne'], ['material', 'Materiały'], ['gruz', 'Gruz'], ['sprz', 'Sprzątanie'], ['stale', 'Konserw. własne'], ['podjazdy', 'Podjazdy'], ['koszt', 'Koszty'], ['przychod', 'Przychód'], ['zysk', 'Zysk przed pod.'], ['podatek', 'Podatek'], ['netto', 'Zysk na czysto']];
 function costTable(rows, tot, first) {
   const cell = (r, c) => c === 'dni' ? (r.dni ? Math.round(r.dni * 10) / 10 : '') : (r[c] ? C.zl(r[c]) : '–');
   const col = (r, c) => c === 'netto' || c === 'zysk' ? `color:${r[c] < 0 ? 'var(--r)' : r[c] > 0 ? 'var(--g)' : 'inherit'};font-weight:700` : c === 'koszt' ? 'font-weight:700' : '';
@@ -826,11 +826,15 @@ function kRozl() {
   $('kMail').onclick = guard(async () => { $('kMail').textContent = 'Wysyłam…'; const r = await api({ action: 'costmail', admin: adminPw, month: kMonth }); S['costSent_' + kMonth] = '1'; toast('Wysłano na ' + r.to, 5000); $('kMail').textContent = 'Wyślij mailem ponownie'; });
   $('kPr').onclick = () => { $('print').innerHTML = `<div class="pg land"><h2>Rozliczenie kosztów – ${esc(monthTitle(kMonth))}</h2>${costTable(R.rows, R.tot)}</div>`; setTimeout(() => window.print(), 100); };
 }
+const BUD_CAT = [['budowa', 'Materiały / inne'], ['gruz', 'Gruz'], ['sprz', 'Sprzątanie'], ['podb', 'Podatek']];
 function kEntryList(kind, title, hint, withSite, withTax) {
-  const list = D.koszty.filter(x => x.kind === kind && x.month === kMonth);
+  const cats = kind === 'budowa' ? BUD_CAT.map(c => c[0]) : [kind];
+  const list = D.koszty.filter(x => cats.indexOf(x.kind) >= 0 && x.month === kMonth);
+  const catN = k => (BUD_CAT.find(c => c[0] === k) || [0, ''])[1];
   return `<h3>${title}</h3><p class="sm mut">${hint}</p>
-    ${list.length ? `<div class="scroll"><table><tbody>${list.map(x => `<tr><td>${withSite ? esc(x.target === C.KONS ? 'Konserwacja Oświecenia' : siteName(x.target)) + ' · ' : ''}${esc(x.name)}</td><td class="n">${C.zl(x.amount)}</td>${withTax ? `<td class="n">podatek ${C.zl(x.tax)}</td>` : ''}<td><button data-kdel="${esc(x.id)}">Usuń</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="mut sm">brak wpisów</p>'}
+    ${list.length ? `<div class="scroll"><table><tbody>${list.map(x => `<tr><td>${withSite ? esc(x.target === C.KONS ? 'Konserwacja Oświecenia' : siteName(x.target)) + ' · ' : ''}${kind === 'budowa' ? `<span class="tag${x.kind === 'budowa' ? '' : ' y'}">${esc(catN(x.kind))}</span> ` : ''}${esc(x.name)}</td><td class="n">${C.zl(x.amount)}</td>${withTax ? `<td class="n">podatek ${C.zl(x.tax)}</td>` : ''}<td><button data-kdel="${esc(x.id)}">Usuń</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="mut sm">brak wpisów</p>'}
     <div class="row" style="align-items:flex-end">${withSite ? `<div><label>Budowa</label><select data-kf="site" data-kk="${kind}"><option value="${C.KONS}">Konserwacja Oświecenia</option>${D.budowy.filter(b => b.grp !== 'kons').map(b => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')}</select></div>` : ''}
+      ${kind === 'budowa' ? `<div><label>Rodzaj</label><select data-kf="cat" data-kk="${kind}">${BUD_CAT.map(c => `<option value="${c[0]}">${c[1]}</option>`).join('')}</select></div>` : ''}
       <div><label>Opis</label><input data-kf="name" data-kk="${kind}" placeholder="np. faktura nr…"></div><div><label>Kwota netto</label><input data-kf="amount" data-kk="${kind}" inputmode="decimal"></div>
       ${withTax ? `<div><label>Podatek dochodowy</label><input data-kf="tax" data-kk="${kind}" inputmode="decimal"></div>` : ''}<div style="flex:0 0 auto"><button class="pri" data-kadd="${kind}">Dodaj</button></div></div>`;
 }
@@ -850,7 +854,7 @@ function kWpisy() {
     <div class="row" style="align-items:center"><div><input type="file" id="kAuto" accept=".xlsx,.xls,.csv"></div></div>
     <p class="sm">Zaimportowanych wpisów aut: <b>${autoAll.length}</b>${autoAll.length ? ` · w tym miesiącu: ${autoAll.filter(x => String(x.date).slice(0, 7) === kMonth).length}` : ''}</p>
     ${kEntryList('ogolne', 'Koszty ogólne jednorazowe', 'Np. narzędzia, coś do biura – idą na budowy wg dni ekipy. Stałe miesięczne (księgowa, ZUS) są w „Koszty stałe”.', false, false)}
-    ${kEntryList('budowa', 'Materiały i koszty bezpośrednie budów', 'Faktury przypisane do konkretnej budowy (np. Eliot z literą budowy).', true, false)}
+    ${kEntryList('budowa', 'Koszty bezpośrednie budów: materiały, gruz, sprzątanie, podatek', 'Faktury przypisane do konkretnej budowy (np. Eliot z literą budowy). Wybierz rodzaj – gruz i sprzątanie mają w rozliczeniu własne kolumny, podatek idzie do kolumny „Podatek” (odejmowany od zysku).', true, false)}
     ${kEntryList('kons', 'Konserwacja Oświecenia – koszty zmienne', 'Koszty tylko Konserwacji (poza stałymi: internet, telefon, pomieszczenie).', false, false)}
     ${kEntryList('przychod', 'Przychody', 'Faktura netto i podatek dochodowy od niej.', true, true)}`;
   $('kZmSave').onclick = guard(async () => {
@@ -867,7 +871,7 @@ function kWpisy() {
   $('kBody').querySelectorAll('[data-kadd]').forEach(b => b.onclick = guard(async () => {
     const k = b.dataset.kadd, f = n => $('kBody').querySelector(`[data-kk="${k}"][data-kf="${n}"]`);
     if (!numIn(f('amount').value)) return toast('Podaj kwotę');
-    await save('koszty', { id: 'k' + uid(), month: kMonth, date: '', kind: k, target: f('site') ? f('site').value : '', name: f('name').value.trim() || '(bez opisu)', amount: numIn(f('amount').value), tax: f('tax') ? numIn(f('tax').value) : '', note: '', created: Date.now() });
+    await save('koszty', { id: 'k' + uid(), month: kMonth, date: '', kind: f('cat') ? f('cat').value : k, target: f('site') ? f('site').value : '', name: f('name').value.trim() || '(bez opisu)', amount: numIn(f('amount').value), tax: f('tax') ? numIn(f('tax').value) : '', note: '', created: Date.now() });
     toast('Dodano'); rKoszty();
   }));
   $('kBody').querySelectorAll('[data-kdel]').forEach(b => b.onclick = guard(async () => { if (!confirmIn2(b)) return; await del('koszty', b.dataset.kdel); rKoszty(); }));
