@@ -216,6 +216,57 @@ body:has(#emp:not(.hide)){background:var(--pbg)}
 .enav button{flex:1;background:none;border:0;min-height:54px;padding:2px 0;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11.5px;color:var(--mut);position:relative;border-radius:0}
 .enav button svg{width:24px;height:24px}.enav button.on{color:var(--b);font-weight:700}
 .enav em{position:absolute;top:4px;left:calc(50% + 6px);width:10px;height:10px;border-radius:50%;background:#2f7cf6}
+
+/* podpisy WLZ / zadania – terminal */
+.pinb{background:#fff;border:1px solid var(--line);border-radius:14px;min-height:52px;font-weight:600;padding:8px 16px}.pinb small{font-weight:400;color:var(--mut)}
+#term.pcmode .pinb{display:none}
+.tlist{padding:2px 12px}.tk{display:flex;gap:12px;align-items:center;width:100%;background:none;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:12px 2px;min-height:56px;font-size:17px}.tk:last-child{border-bottom:0}
+.tk .box,.wchk input[type=checkbox]{width:30px;height:30px;flex:none;border-radius:8px;border:2px solid #b9ad97;display:grid;place-items:center;font-weight:900;color:#fff;background:#fff}
+.tk.on .box{background:#13a538;border-color:#13a538}.tk.on b{color:var(--mut);text-decoration:line-through;font-weight:500}
+.wh{display:flex;align-items:center;justify-content:space-between;margin:0 0 10px}.wh button{min-height:44px;width:48px;padding:0;font-size:24px}.wh b{font-size:18px;text-align:center}
+.wbar{height:10px;border-radius:5px;background:#eee8dc;overflow:hidden}.wbar i{display:block;height:100%;background:#13a538}
+.wseg{display:flex;gap:6px;margin:0 0 12px}.wseg button{flex:1;min-height:44px;font-size:14px;padding:6px}.wseg button.on{background:var(--b);border-color:var(--b);color:#fff;font-weight:700}
+.wlist{padding:2px 12px}.wlist>button{display:flex;align-items:center;gap:12px;width:100%;background:none;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:10px 2px;min-height:60px}.wlist>button:last-child{border-bottom:0}
+.wnum{width:46px;height:46px;flex:none;border-radius:12px;background:var(--bl);color:var(--b);font-weight:800;font-size:18px;display:grid;place-items:center}
+.wchk{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line);font-size:17px;color:var(--ink);margin:0}.wchk:last-child{border-bottom:0}
+.wchk input[type=checkbox]{appearance:none;-webkit-appearance:none;margin:0;min-height:0;padding:0}.wchk input[type=checkbox]:checked{background:#13a538 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 12l5 5 9-10' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/20px no-repeat;border-color:#13a538}
+.wtxt{width:100px;flex:none;text-align:center;font-weight:700}
+.wsig{position:relative;margin-top:8px;border:2px dashed #b9ad97;border-radius:14px;background:#fffdf8;touch-action:none;overflow:hidden}.wsig canvas{display:block;width:100%;touch-action:none}
+.wsig button{position:absolute;right:6px;top:6px;min-height:34px;padding:2px 10px;font-size:13px;background:#fff}.wsig span{position:absolute;left:12px;bottom:6px;font-size:12px;color:#9a917f;pointer-events:none}
+
+/* podpisy WLZ / zadania – panel */
+.wcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;margin-top:12px}.wcard{text-align:left;font:inherit;color:inherit;cursor:pointer;margin:0}.wcard.sel{border:2px solid var(--b)}
+label.chk{display:flex;gap:8px;align-items:center;color:var(--ink)}label.chk input{width:22px;min-height:22px;flex:none}.wtab td,.wtab th{white-space:nowrap}.zchips{display:flex;flex-wrap:wrap;gap:6px}.zchips button{min-height:40px}.zchips button.on{background:var(--b);border-color:var(--b);color:#fff;font-weight:700}
+.wpr{font-family:Arial,sans-serif;color:#262626}.wprh{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #86704B;padding-bottom:6px;margin-bottom:8px}.wprh img{height:44px}.wprh div{text-align:right}.wprh b{display:block;color:#86704B;font-size:17px}.wprh span{font-size:11px;color:#595959}
+.wpr table{width:100%;border-collapse:collapse;font-size:12px}.wpr th{background:#F4EFE6;color:#86704B;text-align:left;padding:5px;font-size:10.5px;text-transform:uppercase;border:1px solid #e3dccd}.wpr td{padding:4px 5px;border:1px solid #e3dccd;vertical-align:middle}.wpr td img{height:34px;display:block}
+.wpr .wr{color:#C00000;font-size:11px}.wpr .wg{color:#595959;font-size:11px}.wprf{font-size:10px;color:#595959;border-top:1px solid #86704B;margin-top:10px;padding-top:4px}
+@media print{.wpr thead{display:table-header-group}.wpr tr{page-break-inside:avoid}}
+
+/* WLZ – ekran mieszkania jak w „WLZ podpisy” */
+.wfil{display:flex;gap:6px;overflow-x:auto;margin:0 0 10px;scrollbar-width:none}.wfil button{flex:none;min-height:38px;border-radius:99px;padding:6px 12px;font-size:14px}.wfil button.on{background:var(--b);border-color:var(--b);color:#fff}
+.wkl{display:flex;align-items:center;gap:8px;margin:14px 2px 8px;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}.wkl::after{content:"";flex:1;height:1px;background:var(--line)}
+.wgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(74px,1fr));gap:8px}
+.wapt{position:relative;display:flex;flex-direction:column;align-items:center;min-height:62px;padding:8px 2px;border-radius:12px;background:#fff}.wapt b{font-family:ui-monospace,monospace;font-size:18px}.wapt span{font-size:10.5px;color:var(--mut);white-space:nowrap}.wapt em{font-style:normal;font-size:10.5px;color:var(--b);font-weight:700}
+.wapt.partial{background:#f1e6cf;border-color:#8a5a0b}.wapt.partial span{color:#8a5a0b}.wapt.signed{background:#dceee1;border-color:#2f7d4f}.wapt.signed span{color:#2f7d4f}.wapt.inc,.wapt.na{border:2.5px solid var(--r)}.wapt.inc span,.wapt.na span{color:var(--r);font-weight:600}
+.wapt.note::after{content:"";position:absolute;top:6px;right:6px;width:7px;height:7px;border-radius:50%;background:var(--r)}
+.wred{background:var(--rs);border:1.5px solid var(--r);color:var(--r);border-radius:12px;padding:10px 12px;margin-bottom:12px;font-size:14px}.wred .r{padding:4px 0;cursor:pointer}
+.wnext{background:#f1dec6;border:1.5px solid var(--b);border-radius:12px;padding:10px 12px;margin-bottom:12px}.wnext .slot{display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap}.wnext .slot b{font-family:ui-monospace,monospace;min-width:52px}.wnext .slot button{min-height:38px;padding:4px 12px;font-family:ui-monospace,monospace}
+.wtm{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px}.wtm.mv{border-color:var(--r);background:var(--rs)}.wtm button{min-height:44px}
+.wna{width:100%;margin:0 0 8px;color:var(--r);border:1px dashed var(--r);background:none}
+.wtel{display:inline-block;font-family:ui-monospace,monospace;font-weight:700;color:var(--b);background:#f1dec6;border-radius:8px;padding:4px 9px;margin-top:4px;text-decoration:none}
+.witem{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 10px 10px 14px;margin-bottom:8px}.witem .lab{flex:1;font-weight:600;font-size:15px}.witem input{max-width:150px;font-family:ui-monospace,monospace}
+.wseg{display:flex;gap:6px}.wseg button{min-width:56px;min-height:48px;font-weight:700;padding:8px}.wseg button.ist{font-size:12.5px}
+.wseg button.on.yes{background:#2f7d4f;border-color:#2f7d4f;color:#fff}.wseg button.on.no{background:#b23b2e;border-color:#b23b2e;color:#fff}.wseg button.on.ist{background:#5c626a;border-color:#5c626a;color:#fff}
+.witem.dzw{flex-wrap:wrap;background:#f1e6cf;border-color:#8a5a0b}.witem.dzw .lab small{display:block;font-size:12px;font-weight:500;color:#8a5a0b}.witem.dzw .wseg{width:100%}.witem.dzw .wseg button{flex:1;font-size:14px}
+.miss{border-color:var(--r)!important;background:var(--rs)!important;box-shadow:0 0 0 2px var(--r)}
+.wq{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.wq button{min-height:36px;border-radius:99px;padding:4px 12px;font-size:13px;font-weight:500}
+.wpad{position:relative;margin-top:8px}.wpad canvas{display:block;width:100%;height:150px;background:#fff;border:1px solid var(--line);border-radius:12px}.wpad div{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#7a8088;font-weight:600;pointer-events:none}
+.wbot{position:fixed;left:0;right:0;bottom:0;z-index:25;display:flex;gap:8px;background:var(--card);border-top:1px solid var(--line);padding:8px 12px calc(8px + env(safe-area-inset-bottom))}.wbot button{flex:1;min-height:54px}
+.wsheet{position:fixed;inset:0;z-index:60;background:rgba(20,22,18,.55);display:flex;align-items:flex-end;justify-content:center}.wsheet .in{background:var(--bg);width:100%;max-width:640px;border-radius:18px 18px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom));max-height:92vh;overflow:auto}
+.wrad{display:flex;gap:10px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin:6px 0;color:var(--ink);font-size:15px}.wrad input{width:20px;min-height:20px}
+.sig-ov{position:fixed;inset:0;z-index:70;background:var(--bg);display:flex;flex-direction:column;padding:10px 12px}.sig-ov.rot{inset:auto;top:0;left:0;transform-origin:top left}
+.sig-top{display:flex;align-items:center;gap:10px;padding:4px 2px 10px}.sig-area{position:relative;flex:1;min-height:0}.sig-area canvas{position:absolute;inset:0;width:100%;height:100%;background:#fff;border:1px solid var(--line);border-radius:14px;touch-action:none}
+.sig-line{position:absolute;left:8%;right:8%;bottom:30%;border-top:1.5px dashed #b9bdc2;text-align:center;color:#9aa0a6;font-size:16px;padding-top:6px;pointer-events:none}.sig-bot{display:flex;gap:8px;padding-top:10px}.sig-bot button{flex:1;min-height:52px}
 </style>
 </head>
 <body>
@@ -250,6 +301,7 @@ body:has(#emp:not(.hide)){background:var(--pbg)}
     <div class="taptxt"><span id="tapTxt">Przyłóż kartę<br>do tyłu telefonu</span><small id="tapSub">potem wpisz swój PIN</small></div>
   </div>
   <div style="text-align:center"><button class="pri" id="nfcBtn">Uruchom czytnik kart</button></div>
+  <div style="text-align:center;margin-top:10px"><button id="pinBtn" class="pinb">✍️ Podpisy WLZ · zadania · urlop <small>– bez karty, sam PIN</small></button></div>
   <div class="tfoot sm mut" id="lastInfo"></div>
 </section>
 

@@ -54,7 +54,8 @@ $('sSave').onclick = async () => {
 
 async function loadConf() {
   const j = await api({ action: 'config', key: cfg.key });
-  conf = { pracownicy: j.pracownicy, budowy: j.budowy, urlopy: j.urlopy || [], types: j.types || '[]', last: j.last || {}, at: Date.now() };
+  conf = { pracownicy: j.pracownicy, budowy: j.budowy, urlopy: j.urlopy || [], types: j.types || '[]', last: j.last || {}, wlz: j.wlz || { bud: [], rows: [], plan: [] }, zadania: j.zadania || [], at: Date.now() };
+  wlzOverlay();
   store.set('conf', conf);
   S.types = conf.types; applyTypes();
 }
@@ -70,6 +71,9 @@ async function sync() {
       const ok = new Set();
       if (batch.length) { const r = await api({ action: 'punch', key: cfg.key, punches: batch }); r.saved.forEach(id => ok.add(id)); if (r.refused && r.refused.length) toast('Odbicie odrzucone: ten komputer nie jest stanowiskiem tego pracownika. Poproś szefa o ustawienie.', 8000); }
       if (reqs.length) (await api({ action: 'request', key: cfg.key, requests: reqs })).saved.forEach(id => ok.add(id));
+      const wl = queue.filter(p => p.kind === 'wlz').slice(0, 4), td = queue.filter(p => p.kind === 'task');
+      if (wl.length) (await api({ action: 'wlz_save', key: cfg.key, rows: wl.map(r => { const o = Object.assign({}, r); delete o.kind; o.qid = r.id; o.id = r.rowId; return o; }) })).saved.forEach(id => ok.add(id));
+      if (td.length) (await api({ action: 'task_done', key: cfg.key, done: td.map(d => ({ qid: d.id, id: d.task, emp: d.emp, ts: d.ts, undo: d.undo })) })).saved.forEach(id => ok.add(id));
       queue = queue.filter(p => !ok.has(p.id));
       store.set('queue', queue);
     }
@@ -126,6 +130,7 @@ async function startNfc(fromClick) {
   }
 }
 $('nfcBtn').onclick = () => startNfc(true);
+$('pinBtn').onclick = () => { if (!conf || !conf.pracownicy) return toast('Brak danych – poczekaj na połączenie'); pinOnly(); };
 
 // czytnik USB w trybie klawiatury: szybkie znaki zakończone Enterem
 let kb = '', kbT = 0;
@@ -148,6 +153,266 @@ function onCard(serial) {
   if (!emp) { flash(false, 'Nieznana karta', 'Ta karta nie jest przypisana do pracownika.'); return; }
   punchFlow(emp, c);
 }
+
+
+/* ================= PODPISY WLZ + ZADANIA NA DZIŚ (terminal) ================= */
+const wlzOk = emp => !!emp && !C.empSettings(emp).quiet && !emp.device && !C.jp(emp.cfg).noWlz;
+function wlzFlats(b) {
+  const out = [];
+  String(b.flats || '').split(/\n/).forEach(line => {
+    let kl = '', t = line.trim(); if (!t) return;
+    const m = t.match(/^([^:]+):(.*)$/); if (m) { kl = m[1].trim(); t = m[2]; }
+    t.split(/[,;]+/).forEach(x => { x = x.trim(); if (!x) return;
+      const r = x.match(/^(\d+)\s*[-–]\s*(\d+)$/);
+      if (r) { for (let i = +r[1]; i <= +r[2]; i++) out.push({ n: String(i), kl }); } else out.push({ n: x, kl }); });
+  });
+  return out;
+}
+const WLZ_COLS_DEF = 'Dzwonek (dzwonek)\nTablica mieszkaniowa\nPrzewód zasilający\nNumer klucza do skrzynki elektrycznej (nr)\nPrzewód do dzwonka\nPrzewód do kuchni indukcyjnej';
+// pozycje: zwykła = TAK / NIE / ISTN., „(nr)” = pole do wpisania, „(dzwonek)” = DZIAŁA / NIE DZIAŁA / BRAK (sprawdzić przed pracami)
+function wlzCols(b) { return String(b.cols || WLZ_COLS_DEF).split(/\n/).map(x => x.trim()).filter(Boolean).map((x, i) => {
+  const t = /\((nr|tekst)\)\s*$/i.test(x) ? 'txt' : /\(dzwonek\)\s*$/i.test(x) ? 'dzw' : 'yn';
+  return { id: 'c' + i, n: x.replace(/\s*\((nr|tekst|dzwonek)\)\s*$/i, ''), t, txt: t === 'txt' }; }); }
+const WLZ_DZW = [['ok', 'DZIAŁA', 'yes', 'DZIAŁAŁ'], ['bad', 'NIE DZIAŁA', 'no', 'NIE DZIAŁAŁ'], ['none', 'BRAK', 'ist', 'BRAK']];
+const WLZ_QN = ['Lokator nieobecny', 'Odmowa podpisu', 'Istniejąca inst. 3-fazowa', 'Bez zmian w mieszkaniu'];
+const WLZ_NA = ['Nikogo nie zastaliśmy', 'Lokator zadzwoni w celu ustalenia nowego terminu', 'Lokator poprosił o inny termin'];
+const sigOf = r => { const g = C.jp(r && r.sig); return g && g.s && g.s.length ? g : null; };
+const ynSet = v => v === true || v === false || v === 'ist';
+function wlzMissing(d, b) {
+  const m = []; wlzCols(b).forEach(c => { if (c.t === 'dzw' && !d.v[c.id]) m.push({ k: c.id, n: c.n }); if (c.t === 'yn' && !ynSet(d.v[c.id])) m.push({ k: c.id, n: c.n }); });
+  if (!(d.sig && d.sig.s && d.sig.s.length) && !(d.note || '').trim()) m.push({ k: 'sig', n: 'Podpis lokatora (albo uwaga, dlaczego go nie ma)' });
+  return m;
+}
+function wlzState(r, b) { // signed | partial | inc | na | empty
+  if (!r) return 'empty'; const d = { v: C.jp(r.vals) || {}, note: r.note || '', sig: sigOf(r) };
+  const hasV = Object.values(d.v).some(x => x !== null && x !== '' && x !== undefined);
+  if (r.na && !d.sig) return 'na';
+  if (!hasV && !d.sig && !d.note) return 'empty';
+  if (wlzMissing(d, b).length) return 'inc';
+  return d.sig ? 'signed' : 'partial';
+}
+const parseStroke = s => String(s).split(' ').map(p => p.split(',').map(Number));
+function drawStroke(g, st) { if (!st.length) return; g.beginPath(); g.moveTo(st[0][0], st[0][1]);
+  for (let i = 1; i < st.length - 1; i++) { const mx = (st[i][0] + st[i + 1][0]) / 2, my = (st[i][1] + st[i + 1][1]) / 2; g.quadraticCurveTo(st[i][0], st[i][1], mx, my); }
+  const l = st[st.length - 1]; g.lineTo(l[0], l[1]); g.stroke(); }
+function sigSvg(sig, h) { // podpis do tabeli / wydruku
+  if (!sig || !sig.s || !sig.s.length) return '';
+  const st = sig.s.map(parseStroke); let a = 1e9, b = 1e9, c = -1e9, d = -1e9;
+  st.forEach(s => s.forEach(p => { a = Math.min(a, p[0]); b = Math.min(b, p[1]); c = Math.max(c, p[0]); d = Math.max(d, p[1]); }));
+  const pad = 8, path = st.map(s => 'M' + s.map(p => (p[0] - a + pad) + ' ' + (p[1] - b + pad)).join(' L')).join(' ');
+  return `<svg viewBox="0 0 ${c - a + 2 * pad} ${d - b + 2 * pad}" height="${h || 34}" style="max-width:100%;vertical-align:middle"><path d="${path}" fill="none" stroke="#1b2a7a" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+function sigPreview(cv, sig) {
+  const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1; cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+  const g = cv.getContext('2d'); g.clearRect(0, 0, cv.width, cv.height);
+  const has = sig && sig.s && sig.s.length; const ph = document.getElementById('wPh'); if (ph) ph.style.display = has ? 'none' : '';
+  if (!has) return;
+  const st = sig.s.map(parseStroke); let a = 1e9, b = 1e9, c = -1e9, d = -1e9;
+  st.forEach(s => s.forEach(p => { a = Math.min(a, p[0]); b = Math.min(b, p[1]); c = Math.max(c, p[0]); d = Math.max(d, p[1]); }));
+  const bw = Math.max(c - a, 20), bh = Math.max(d - b, 20), pd = 14 * dpr, aw = cv.width - 2 * pd, ah = cv.height - 2 * pd, k = Math.min(aw / bw, ah / bh, cv.width / 1000 * 1.6);
+  g.setTransform(k, 0, 0, k, pd + (aw - bw * k) / 2 - a * k, pd + (ah - bh * k) / 2 - b * k);
+  g.lineCap = g.lineJoin = 'round'; g.strokeStyle = '#1b2a7a'; g.lineWidth = Math.max(2.5 * dpr / k, 3); st.forEach(s => drawStroke(g, s));
+}
+function sigEditor(title, sig0, done) { // pełny ekran, obrót w poziomie
+  const tmp = { w: 1000, h: 0, s: sig0 && sig0.s ? sig0.s.slice() : [] };
+  const ov = document.createElement('div'); ov.className = 'sig-ov';
+  ov.innerHTML = `<div class="sig-top"><div style="flex:1"><b>Podpis lokatora</b><div class="sm mut">${esc(title)}</div></div><button id="sgRot">↻ Obróć</button><button id="sgClr">Wyczyść</button></div>
+    <div class="sig-area"><canvas id="sigCv"></canvas><div class="sig-line" id="sigPh">podpisz się tutaj</div></div>
+    <div class="sig-bot"><button id="sgCancel">Anuluj</button><button class="pri" id="sgOk" style="flex:2">Zatwierdź podpis</button></div>`;
+  document.body.appendChild(ov); clearTimeout(modTimer);
+  const cv = ov.querySelector('#sigCv'); let rot = 0, flip = Number(store.get('wlz_rot', 1)), drawing = false, cur = null, cw = 1;
+  const pt = e => { const b = cv.getBoundingClientRect(); let x, y;
+    if (rot === 90) { x = e.clientY - b.top; y = b.right - e.clientX; } else if (rot === -90) { x = b.bottom - e.clientY; y = e.clientX - b.left; } else { x = e.clientX - b.left; y = e.clientY - b.top; }
+    return [Math.round(x / cw * 1000), Math.round(y / cw * 1000)]; };
+  const redraw = () => { const g = cv.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cv.width, cv.height); const k = cv.width / 1000; g.setTransform(k, 0, 0, k, 0, 0);
+    g.lineCap = g.lineJoin = 'round'; g.strokeStyle = '#1b2a7a'; g.lineWidth = 4; const st = tmp.s.map(parseStroke); if (cur) st.push(cur); st.forEach(s => drawStroke(g, s));
+    ov.querySelector('#sigPh').style.display = st.length ? 'none' : ''; };
+  const attach = () => { const dpr = window.devicePixelRatio || 1; cw = cv.offsetWidth; cv.width = Math.round(cw * dpr); cv.height = Math.round(cv.offsetHeight * dpr); if (!tmp.s.length) tmp.h = Math.round(1000 * cv.offsetHeight / Math.max(1, cw)); redraw(); };
+  const layout = () => { const W = window.innerWidth, H = window.innerHeight;
+    if (H > W) { ov.classList.add('rot'); ov.style.width = H + 'px'; ov.style.height = W + 'px'; ov.style.transform = flip > 0 ? 'rotate(90deg) translateY(-100%)' : 'rotate(-90deg) translateX(-100%)'; rot = flip > 0 ? 90 : -90; }
+    else { ov.classList.remove('rot'); ov.style.width = ov.style.height = ov.style.transform = ''; rot = 0; }
+    ov.querySelector('#sgRot').style.display = H > W ? '' : 'none'; requestAnimationFrame(attach); };
+  cv.onpointerdown = e => { e.preventDefault(); cv.setPointerCapture(e.pointerId); drawing = true; cur = [pt(e)]; redraw(); };
+  cv.onpointermove = e => { if (!drawing) return; e.preventDefault(); (e.getCoalescedEvents ? e.getCoalescedEvents() : [e]).forEach(ev => { const p = pt(ev), l = cur[cur.length - 1]; if (Math.abs(p[0] - l[0]) + Math.abs(p[1] - l[1]) >= 2) cur.push(p); }); redraw(); };
+  cv.onpointerup = cv.onpointercancel = () => { if (!drawing) return; drawing = false; if (cur && cur.length) { if (cur.length === 1) cur.push([cur[0][0] + 1, cur[0][1] + 1]); tmp.s.push(cur.map(p => p.join(',')).join(' ')); } cur = null; redraw(); };
+  const onRs = () => layout(); window.addEventListener('resize', onRs); layout();
+  const close = () => { window.removeEventListener('resize', onRs); ov.remove(); };
+  ov.querySelector('#sgRot').onclick = () => { flip = -flip; store.set('wlz_rot', flip); layout(); };
+  ov.querySelector('#sgClr').onclick = () => { tmp.s = []; redraw(); };
+  ov.querySelector('#sgCancel').onclick = close;
+  ov.querySelector('#sgOk').onclick = () => { close(); done(tmp.s.length ? tmp : null); };
+}
+function wlzOverlay() { // dopisz do danych z serwera wpisy jeszcze niewysłane
+  if (!conf.wlz) return;
+  queue.filter(q => q.kind === 'wlz').forEach(q => { const r = Object.assign({}, q, { id: q.rowId }); const i = conf.wlz.rows.findIndex(x => x.id === q.rowId); if (i >= 0) conf.wlz.rows[i] = r; else conf.wlz.rows.push(r); });
+  queue.filter(q => q.kind === 'task').forEach(q => { const t = (conf.zadania || []).find(x => String(x.id) === String(q.task)); if (t) { t.doneBy = q.undo ? '' : q.emp; t.doneTs = q.undo ? '' : q.ts; } });
+}
+const wlzRow = (bud, flat) => (conf.wlz.rows || []).find(r => r.bud === bud && String(r.flat) === String(flat));
+function todayPlan() { const d = C.ymd(new Date()), ids = new Set((conf.wlz && conf.wlz.bud || []).map(b => b.id)); return (conf.wlz && conf.wlz.plan || []).filter(x => String(x.date) === d && ids.has(x.bud)).sort((a, b) => String(a.time) < String(b.time) ? -1 : 1); }
+function myTasks(emp) {
+  const d = C.ymd(new Date());
+  return (conf.zadania || []).filter(t => String(t.date || '') <= d && (String(t.emps || 'all') === 'all' || String(t.emps).split(',').includes(emp.id)) && (!t.doneTs || C.ymd(new Date(Number(t.doneTs))) === d));
+}
+function screen(html) { modal(html); clearTimeout(modTimer); $('mod').onclick = null; $('mod').scrollTop = 0; }
+const budName = id => ((conf.wlz.bud || []).find(b => b.id === id) || {}).name || '?';
+function planHtml() {
+  const pl = todayPlan(); if (!pl.length) return '';
+  const by = {}; pl.forEach(x => (by[x.bud] = by[x.bud] || []).push(x));
+  return Object.keys(by).map(b => `<h3>🗓️ Dziś w harmonogramie – ${esc(budName(b))}</h3><div class="card">${by[b].map(x => `<div style="padding:3px 0"><b>${esc(x.time || '')}</b> m. ${esc(x.flats)}${x.note ? ` <span class="sm mut">· ${esc(x.note)}</span>` : ''}</div>`).join('')}</div>`).join('');
+}
+function tasksHtml(emp) {
+  const ts = myTasks(emp); if (!ts.length) return '';
+  const nm = id => ((conf.pracownicy.find(p => p.id === id) || {}).name || '').split(' ')[0];
+  return `<h3>📌 Zadania na dziś</h3><div class="card tlist">${ts.map(t => `<button class="tk${t.doneTs ? ' on' : ''}" data-task="${esc(t.id)}"><span class="box">${t.doneTs ? '✓' : ''}</span><span style="flex:1;text-align:left"><b>${esc(t.text)}</b>${t.doneTs ? `<br><span class="sm">zrobione ${hm(Number(t.doneTs))} · ${esc(nm(t.doneBy))}</span>` : ''}</span></button>`).join('')}</div>`;
+}
+function bindTasks(emp, redraw) {
+  $('mod').querySelectorAll('[data-task]').forEach(b => b.onclick = () => {
+    const t = conf.zadania.find(x => String(x.id) === b.dataset.task); if (!t) return;
+    const undo = !!t.doneTs; t.doneBy = undo ? '' : emp.id; t.doneTs = undo ? '' : Date.now();
+    queue.push({ id: uid(), kind: 'task', task: t.id, emp: emp.id, ts: t.doneTs || Date.now(), undo }); store.set('queue', queue); store.set('conf', conf); sync();
+    redraw();
+  });
+}
+function dayScreen(emp, title, sub) {
+  const draw = () => {
+    screen(`<div class="card" style="text-align:center;background:var(--gs);border-color:var(--g)"><div style="font-size:40px;line-height:1;color:var(--g)">✓</div><h2 style="margin:6px 0 0">${esc(title)}</h2><p class="mut" style="margin:2px 0 0">${esc(sub)}</p></div>
+      ${tasksHtml(emp)}${planHtml()}<div class="big"><button class="pri" id="dsOk">OK, zaczynam</button></div>`);
+    bindTasks(emp, draw); $('dsOk').onclick = closeMod;
+  };
+  draw(); modTimer = setTimeout(closeMod, 120000);
+}
+// wejście samym PIN-em (bez karty): podpisy WLZ, zadania, urlop – bez odbijania
+async function pinOnly() {
+  const emps = conf.pracownicy.filter(p => Number(p.active) !== 0 && p.pin && !p.device);
+  const emp = await new Promise(res => {
+    modal(`<h2>Kim jesteś?</h2><p class="mut">Sam PIN – podpisy WLZ, zadania i urlop. Do odbicia wejścia/wyjścia potrzebna jest karta.</p>
+      <div class="list">${emps.map(p => `<button data-e="${esc(p.id)}"><b>${esc(p.name)}</b></button>`).join('')}<button data-e="">Anuluj</button></div>`);
+    $('mod').onclick = e => { const b = e.target.closest('button[data-e]'); if (!b) return; res(b.dataset.e ? emps.find(p => p.id === b.dataset.e) : null); };
+  });
+  if (!emp) return closeMod();
+  if (!(await askPin(emp, 'Bez karty – sam PIN'))) return;
+  empMenu(emp);
+}
+function empMenu(emp) {
+  const draw = () => {
+    screen(`<p class="mut">${esc(emp.name)} · ${hm(Date.now())}</p><h2>Co chcesz zrobić?</h2>${wlzOk(emp) ? tasksHtml(emp) + planHtml() : ''}
+      <div class="big">${wlzOk(emp) && conf.wlz.bud.length ? '<button class="pri" data-m="wlz">✍️ Podpisy WLZ</button>' : ''}
+      <div class="row"><button data-m="req" style="min-height:56px;font-size:17px">Wniosek o urlop</button><button data-m="bal" style="min-height:56px;font-size:17px">Mój urlop</button></div>
+      <button data-m="x" style="min-height:52px;font-size:17px;font-weight:400">Zamknij</button></div>`);
+    bindTasks(emp, draw);
+    $('mod').querySelectorAll('[data-m]').forEach(b => b.onclick = () => { const m = b.dataset.m; if (m === 'x') closeMod(); else if (m === 'wlz') wlzStart(emp); else if (m === 'req') requestFlow(emp); else showBalance(emp); });
+  };
+  draw();
+}
+function wlzStart(emp) {
+  const buds = conf.wlz.bud || [];
+  if (!buds.length) return flash(false, 'Podpisy WLZ', 'Brak aktywnych budynków – szef dodaje je w Panelu.');
+  if (buds.length === 1) return wlzList(emp, buds[0], 'all');
+  screen(`<h2>Podpisy WLZ</h2><p class="mut">Wybierz budynek</p><div class="list">${buds.map(b => { const f = wlzFlats(b), ok = f.filter(x => wlzState(wlzRow(b.id, x.n), b) === 'signed').length;
+    return `<button data-b="${esc(b.id)}"><b>${esc(b.name)}</b><br><span class="sm mut">podpisane ${ok} z ${f.length}</span></button>`; }).join('')}<button data-b="">Wróć</button></div>`);
+  $('mod').onclick = e => { const x = e.target.closest('button[data-b]'); if (!x) return; if (!x.dataset.b) return empMenu(emp); wlzList(emp, buds.find(b => b.id === x.dataset.b), 'all'); };
+}
+const WLZ_ST = { signed: ['g', 'podpisane'], partial: ['y', 'bez podpisu'], inc: ['r', 'niekompletne'], na: ['r', 'brak dostępu'], empty: ['', '—'] };
+function wlzList(emp, b, filter) {
+  const flats = wlzFlats(b), today = todayPlan().filter(x => x.bud === b.id);
+  const todaySet = new Set(); today.forEach(x => wlzFlats({ flats: x.flats }).forEach(f => todaySet.add(f.n)));
+  const st = f => wlzState(wlzRow(b.id, f.n), b);
+  const signed = flats.filter(f => st(f) === 'signed').length, part = flats.filter(f => st(f) === 'partial').length;
+  const ok = x => filter === 'todo' ? st(x) !== 'signed' : filter === 'today' ? todaySet.has(x.n) : filter === 'partial' ? st(x) === 'partial' : filter === 'inc' ? st(x) === 'inc' : filter === 'signed' ? st(x) === 'signed' : true;
+  const na = flats.filter(f => st(f) === 'na');
+  const groups = []; flats.forEach(f => { let g = groups.find(x => x.kl === f.kl); if (!g) groups.push(g = { kl: f.kl, a: [] }); g.a.push(f); });
+  const pl = today.slice().sort((x, y) => String(x.time) < String(y.time) ? -1 : 1);
+  screen(`<div class="wh"><button id="wBack" aria-label="Wróć">‹</button><div style="flex:1;text-align:center"><b>${esc(b.name)}</b><div class="sm mut">${esc(b.coop || '')}</div></div><span style="width:48px"></span></div>
+    <div class="wfil">${[['all', 'Wszystkie'], ['today', 'Dziś'], ['todo', 'Do zrobienia'], ['partial', 'Bez podpisu'], ['inc', 'Niekompletne'], ['signed', 'Podpisane']].map(([k, n]) => `<button data-fl="${k}" class="${filter === k ? 'on' : ''}">${n}</button>`).join('')}</div>
+    ${na.length ? `<div class="wred"><b>⛔ Do ustalenia nowego terminu</b>${na.map(f => { const r = wlzRow(b.id, f.n); return `<div class="r" data-flat="${esc(f.n)}"><b>M ${esc(f.n)}</b> <span>${esc(r.na || '')}${r.note ? ' · ' + esc(r.note) : ''}</span></div>`; }).join('')}</div>` : ''}
+    ${pl.length ? `<div class="wnext"><div class="sm" style="font-weight:700;text-transform:uppercase;color:var(--mut)">Dziś wg harmonogramu</div>${pl.map(x => `<div class="slot"><b>${esc(x.time || '')}</b>${wlzFlats({ flats: x.flats }).map(f => `<button data-flat="${esc(f.n)}">M ${esc(f.n)}</button>`).join('')}</div>`).join('')}</div>` : ''}
+    <div class="card"><div style="display:flex;align-items:flex-end;gap:12px"><div style="font-size:28px;font-weight:800">${signed}<span class="mut" style="font-size:18px">/${flats.length}</span></div><div class="sm mut">podpisanych${part ? ` · <span style="color:var(--y)">${part} bez podpisu</span>` : ''}</div><b style="margin-left:auto">${flats.length ? Math.round(signed / flats.length * 100) : 0}%</b></div><div class="wbar" style="margin-top:8px"><i style="width:${flats.length ? signed / flats.length * 100 : 0}%"></i></div></div>
+    ${groups.map(g => { const a = g.a.filter(ok); if (!a.length) return ''; return `${g.kl || groups.length > 1 ? `<div class="wkl">${g.kl ? 'Klatka ' + esc(g.kl) : 'Mieszkania'}</div>` : ''}<div class="wgrid">${a.map(f => { const s2 = st(f), r = wlzRow(b.id, f.n);
+      return `<button class="wapt ${s2}${r && r.note ? ' note' : ''}" data-flat="${esc(f.n)}"><b>${esc(f.n)}</b><span>${WLZ_ST[s2][1]}</span>${todaySet.has(f.n) && s2 !== 'signed' ? '<em>dziś</em>' : ''}</button>`; }).join('')}</div>`; }).join('') || '<p class="mut">Brak mieszkań dla tego filtra.</p>'}`);
+  $('wBack').onclick = () => (conf.wlz.bud.length > 1 ? wlzStart(emp) : empMenu(emp));
+  $('mod').querySelectorAll('[data-fl]').forEach(x => x.onclick = () => wlzList(emp, b, x.dataset.fl));
+  $('mod').querySelectorAll('[data-flat]').forEach(x => x.onclick = () => wlzFlat(emp, b, x.dataset.flat, filter));
+}
+function wlzFlat(emp, b, flat, filter) {
+  const cols = wlzCols(b), flats = wlzFlats(b), i = flats.findIndex(f => f.n === flat), r = wlzRow(b.id, flat);
+  const d = { v: C.jp(r && r.vals) || {}, note: (r && r.note) || '', signer: (r && r.signer) || '', sig: sigOf(r), doneAt: r && r.doneAt ? Number(r.doneAt) : 0, na: (r && r.na) || '', contact: C.jp(r && r.contact) || {} };
+  let dirty = false, showMiss = false;
+  const kl = (flats[i] || {}).kl, plan = todayPlan().find(x => x.bud === b.id && wlzFlats({ flats: x.flats }).some(f => f.n === flat));
+  const touch = () => { dirty = true; const has = Object.values(d.v).some(x => x !== null && x !== '' && x !== undefined) || d.sig || d.note; if (has && !d.doneAt) d.doneAt = Date.now(); when(); if (showMiss) markMiss(); };
+  const when = () => { const el = document.getElementById('wWhen'); if (el) el.innerHTML = d.doneAt ? `Wykonano: <b>${esc(new Date(d.doneAt).toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }))}</b>` : 'Data zapisze się przy pierwszym zaznaczeniu'; };
+  const save = () => { if (!dirty) return;
+    const hasAny = Object.values(d.v).some(x => x !== null && x !== '' && x !== undefined) || d.sig || d.note || d.signer || d.na || d.contact.name || d.contact.phone;
+    if (!hasAny && !r) return;
+    const st = d.sig ? 'ok' : d.na ? 'brak' : 'bez';
+    const row = { id: uid(), kind: 'wlz', rowId: b.id + '_' + flat, bud: b.id, flat, status: st, vals: JSON.stringify(d.v), sig: d.sig ? JSON.stringify(d.sig) : '', signer: d.signer, who: emp.id, ts: Date.now(), note: d.note, na: d.na, doneAt: d.doneAt || '', contact: JSON.stringify(d.contact) };
+    queue.push(row); store.set('queue', queue);
+    const loc = Object.assign({}, row, { id: row.rowId }); const k = conf.wlz.rows.findIndex(x => x.id === row.rowId); if (k >= 0) conf.wlz.rows[k] = loc; else conf.wlz.rows.push(loc);
+    store.set('conf', conf); dirty = false; status_(); sync(); };
+  const markMiss = () => { const keys = new Set(wlzMissing(d, b).map(x => x.k)); $('mod').querySelectorAll('[data-req]').forEach(el => el.classList.toggle('miss', keys.has(el.dataset.req))); };
+  const leave = cb => { const empty = !Object.values(d.v).some(x => x !== null && x !== '' && x !== undefined) && !d.sig && !d.note && !d.signer;
+    if (empty || d.na) { save(); return cb(); }
+    const m = wlzMissing(d, b); if (!m.length) { save(); return cb(); }
+    showMiss = true; markMiss();
+    const sh = document.createElement('div'); sh.className = 'wsheet'; sh.innerHTML = `<div class="in"><h3>⚠️ Coś zostało pominięte</h3><p>W mieszkaniu <b>M ${esc(flat)}</b> brakuje:</p><ul>${m.map(x => `<li><b>${esc(x.n)}</b></li>`).join('')}</ul>
+      <button class="pri" id="wsBack" style="width:100%;margin-bottom:8px">Wróć i uzupełnij</button><button id="wsGo" style="width:100%">Wyjdź mimo to (mieszkanie zostanie niekompletne)</button></div>`;
+    document.body.appendChild(sh); sh.querySelector('#wsBack').onclick = () => { sh.remove(); const f = $('mod').querySelector('.miss'); if (f) f.scrollIntoView({ block: 'center', behavior: 'smooth' }); };
+    sh.querySelector('#wsGo').onclick = () => { sh.remove(); save(); cb(); }; };
+  const draw = () => {
+    const c = d.contact || {};
+    screen(`<div class="wh"><button id="wBack" aria-label="Wróć">‹</button><div style="flex:1"><b style="font-size:22px;font-family:ui-monospace,monospace">M ${esc(flat)}</b><div class="sm mut">${esc(b.name)}${kl ? ' · kl. ' + esc(kl) : ''}</div></div></div>
+      ${d.na ? `<div class="wtm mv"><div style="flex:1"><b style="color:var(--r)">⛔ Brak dostępu — termin do ustalenia</b><div class="sm" style="color:var(--r)">${esc(d.na)}</div></div><button id="wNaX">Jest dostęp</button></div>`
+        : `<div class="wtm"><div style="flex:1">${plan ? `<b>Termin: dziś ${esc(plan.time || '')}</b>` : '<span class="sm mut">Brak terminu na dziś</span>'}</div></div>
+           <button class="wna" id="wNa">⛔ Nie zastaliśmy / brak dostępu — nowy termin</button>`}
+      <div class="wtm">${c.name || c.phone ? `<div style="flex:1"><b>${esc(c.name || '')}</b>${c.phone ? `<div><a class="wtel" href="tel:${esc(String(c.phone).replace(/[^\d+]/g, ''))}">📞 ${esc(c.phone)}</a></div>` : ''}${c.info ? `<div class="sm mut">${esc(c.info)}</div>` : ''}</div><button id="wCt">Edytuj</button>` : '<div style="flex:1" class="sm mut">Brak kontaktu do lokatora</div><button id="wCt">+ Kontakt</button>'}</div>
+      ${cols.map(it => { const v = d.v[it.id];
+        if (it.t === 'dzw') return `<div class="witem dzw" data-req="${it.id}"><div class="lab">${esc(it.n)}<small>sprawdzić przed rozpoczęciem prac</small></div><div class="wseg">${WLZ_DZW.map(([val, lab, cls]) => `<button class="${cls}${v === val ? ' on' : ''}" data-dz="${it.id}" data-val="${val}">${lab}</button>`).join('')}</div></div>`;
+        if (it.t === 'txt') return `<div class="witem"><div class="lab">${esc(it.n)}</div><input data-tx="${it.id}" value="${esc(v || '')}" placeholder="—" inputmode="numeric"></div>`;
+        return `<div class="witem" data-req="${it.id}"><div class="lab">${esc(it.n)}</div><div class="wseg"><button class="yes${v === true ? ' on' : ''}" data-yn="${it.id}" data-val="1">TAK</button><button class="no${v === false ? ' on' : ''}" data-yn="${it.id}" data-val="0">NIE</button><button class="ist${v === 'ist' ? ' on' : ''}" data-yn="${it.id}" data-val="ist">ISTN.</button></div></div>`; }).join('')}
+      <div class="row"><button id="wAll">Wszystko TAK</button><button id="wClrV" style="background:none;border-color:transparent;color:var(--mut)">Wyczyść zaznaczenia</button></div>
+      <div class="card"><label class="sm mut">Uwagi</label><input id="wNote" value="${esc(d.note)}" placeholder="np. istniejąca instalacja 3-fazowa"><div class="wq">${WLZ_QN.map(n => `<button data-qn="${esc(n)}">${esc(n)}</button>`).join('')}</div></div>
+      <div class="card" data-req="sig"><div style="display:flex;align-items:center"><b style="flex:1">Podpis lokatora</b><button id="wClrSig" style="background:none;border-color:transparent;color:var(--mut)">Wyczyść</button></div>
+        <div class="wpad"><canvas id="wPad"></canvas><div id="wPh">✍️ Dotknij, aby złożyć podpis</div></div>
+        <label class="sm mut" style="margin-top:10px">Imię i nazwisko (opcjonalnie)</label><input id="wName" value="${esc(d.signer)}" autocomplete="off"></div>
+      <div class="card"><div style="display:flex;align-items:center;gap:10px"><div id="wWhen" class="sm mut" style="flex:1"></div><button id="wChg" style="min-height:38px;padding:4px 12px">Zmień</button></div>
+        <div id="wWhenEd" hidden style="margin-top:8px"><div class="row"><input type="datetime-local" id="wWhenIn"><button class="pri" id="wWhenOk" style="flex:0 0 auto">OK</button></div></div></div>
+      <div style="height:84px"></div>
+      <div class="wbot"><button id="wPrev" ${i <= 0 ? 'disabled' : ''}>‹ ${i > 0 ? esc(flats[i - 1].n) : ''}</button><button class="pri" id="wDone" style="flex:2">Zapisz i wróć do listy</button><button id="wNext" ${i >= flats.length - 1 ? 'disabled' : ''}>${i < flats.length - 1 ? esc(flats[i + 1].n) : ''} ›</button></div>`);
+    when(); sigPreview($('wPad'), d.sig); if (showMiss) markMiss();
+    const M = $('mod');
+    M.querySelectorAll('[data-yn]').forEach(x => x.onclick = () => { const k = x.dataset.yn, val = x.dataset.val === '1' ? true : x.dataset.val === '0' ? false : 'ist'; d.v[k] = d.v[k] === val ? null : val;
+      x.parentNode.querySelectorAll('button').forEach(y => y.classList.toggle('on', d.v[k] === (y.dataset.val === '1' ? true : y.dataset.val === '0' ? false : 'ist'))); touch(); });
+    M.querySelectorAll('[data-dz]').forEach(x => x.onclick = () => { const k = x.dataset.dz; d.v[k] = d.v[k] === x.dataset.val ? null : x.dataset.val; x.parentNode.querySelectorAll('button').forEach(y => y.classList.toggle('on', d.v[k] === y.dataset.val)); touch(); });
+    M.querySelectorAll('[data-tx]').forEach(x => x.oninput = () => { d.v[x.dataset.tx] = x.value.trim(); touch(); });
+    $('wAll').onclick = () => { cols.forEach(c2 => { if (c2.t === 'yn' && !ynSet(d.v[c2.id])) d.v[c2.id] = true; }); touch(); draw(); };
+    $('wClrV').onclick = () => { cols.forEach(c2 => { if (c2.t !== 'txt') d.v[c2.id] = null; }); touch(); draw(); };
+    $('wNote').oninput = e => { d.note = e.target.value; touch(); };
+    M.querySelectorAll('[data-qn]').forEach(x => x.onclick = () => { const n = x.dataset.qn; d.note = d.note ? (d.note.includes(n) ? d.note : d.note + '; ' + n) : n; $('wNote').value = d.note; touch(); });
+    $('wName').oninput = e => { d.signer = e.target.value; touch(); };
+    $('wPad').onclick = () => sigEditor('M ' + flat + ' · ' + b.name, d.sig, s2 => { d.sig = s2; touch(); sigPreview($('wPad'), d.sig); });
+    $('wClrSig').onclick = () => { d.sig = null; sigPreview($('wPad'), null); touch(); };
+    $('wChg').onclick = () => { const e = $('wWhenEd'); e.hidden = !e.hidden; const t = new Date(d.doneAt || Date.now()); $('wWhenIn').value = C.ymd(t) + 'T' + hm(t.getTime()); };
+    $('wWhenOk').onclick = () => { const v = $('wWhenIn').value; if (v) { d.doneAt = new Date(v).getTime(); dirty = true; when(); $('wWhenEd').hidden = true; } };
+    $('wCt').onclick = () => { const sh = document.createElement('div'); sh.className = 'wsheet'; const cc = d.contact || {};
+      sh.innerHTML = `<div class="in"><h3>Kontakt do lokatora — M ${esc(flat)}</h3><label class="sm mut">Imię i nazwisko</label><input id="cN" value="${esc(cc.name || '')}"><label class="sm mut">Telefon</label><input id="cP" value="${esc(cc.phone || '')}" inputmode="tel"><label class="sm mut">Uwaga</label><input id="cI" value="${esc(cc.info || '')}" placeholder="np. dzwonić po 16">
+        <div class="row" style="margin-top:12px"><button id="cX">Anuluj</button><button class="pri" id="cOk">Zapisz</button></div></div>`;
+      document.body.appendChild(sh); sh.querySelector('#cX').onclick = () => sh.remove();
+      sh.querySelector('#cOk').onclick = () => { d.contact = { name: sh.querySelector('#cN').value.trim(), phone: sh.querySelector('#cP').value.trim(), info: sh.querySelector('#cI').value.trim() }; dirty = true; sh.remove(); draw(); }; };
+    if ($('wNa')) $('wNa').onclick = () => { const sh = document.createElement('div'); sh.className = 'wsheet';
+      sh.innerHTML = `<div class="in"><h3>Brak dostępu — M ${esc(flat)}</h3><p class="sm mut">Mieszkanie trafi na listę „Do ustalenia nowego terminu”. Szef zobaczy to w panelu i w mailu.</p>
+        ${WLZ_NA.map((x, k) => `<label class="wrad"><input type="radio" name="naR" value="${esc(x)}" ${k === 1 ? 'checked' : ''}> ${esc(x)}</label>`).join('')}
+        <label class="sm mut">Uwaga (opcjonalnie)</label><input id="naN" placeholder="np. dzwonić wieczorem"><button class="pri" id="naOk" style="width:100%;margin-top:12px">Zapisz i wróć do listy</button><button id="naX" style="width:100%;margin-top:8px">Anuluj</button></div>`;
+      document.body.appendChild(sh); sh.querySelector('#naX').onclick = () => sh.remove();
+      sh.querySelector('#naOk').onclick = () => { const rr = (sh.querySelector('input[name="naR"]:checked') || {}).value || WLZ_NA[0], nn = sh.querySelector('#naN').value.trim();
+        d.na = rr + (nn ? ' · ' + nn : '') + ' · ' + new Date().toLocaleString('pl-PL', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); dirty = true; sh.remove(); save(); toast('M ' + flat + ': do ustalenia nowego terminu'); wlzList(emp, b, filter); }; };
+    if ($('wNaX')) $('wNaX').onclick = () => { d.na = ''; dirty = true; draw(); };
+    $('wBack').onclick = () => leave(() => wlzList(emp, b, filter));
+    $('wDone').onclick = () => leave(() => { toast('Zapisano – M ' + flat); wlzList(emp, b, filter); });
+    $('wPrev').onclick = () => { if (i > 0) leave(() => wlzFlat(emp, b, flats[i - 1].n, filter)); };
+    $('wNext').onclick = () => { if (i < flats.length - 1) leave(() => wlzFlat(emp, b, flats[i + 1].n, filter)); };
+  };
+  draw();
+}
+const status_ = () => { try { status(); } catch (e) {} };
 
 /* ================= GPS ================= */
 function getPos() {
@@ -179,11 +444,11 @@ function flash(ok, title, sub) {
   $('mod').onclick = closeMod;
 }
 
-function askPin(emp) {
+function askPin(emp, sub) {
   return new Promise(res => {
     let pin = '', tries = 0;
     const draw = msg => {
-      modal(`<p class="mut">Karta rozpoznana</p><h2>${esc(emp.name)}</h2><p>Wpisz swój PIN</p>
+      modal(`<p class="mut">${esc(sub || 'Karta rozpoznana')}</p><h2>${esc(emp.name)}</h2><p>Wpisz swój PIN</p>
         <div class="dots">${[0, 1, 2, 3].map(i => `<i class="${i < pin.length ? 'f' : ''}"></i>`).join('')}</div>
         <p style="text-align:center;color:var(--r);min-height:24px">${esc(msg || '')}</p>
         <div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-k="${n}">${n}</button>`).join('')}<button data-k="x">Anuluj</button><button data-k="0">0</button><button data-k="b">⌫</button></div>`);
@@ -220,6 +485,7 @@ function chooseType(emp) {
       <div class="big">${sugOut ? bOut + bIn : bIn + bOut}
       ${l && l.type === 'in' && !afterAuto && Date.now() - l.ts < 12 * 3600e3 ? `<button data-t="chg" style="min-height:64px;font-size:19px">ZMIANA BUDOWY<br><small style="font-weight:400;font-size:15px">przejechałem na inną budowę</small></button>` : ''}
       <div class="row"><button data-t="req" style="min-height:56px;font-size:17px">Wniosek o urlop</button><button data-t="bal" style="min-height:56px;font-size:17px">Mój urlop</button></div>
+      ${wlzOk(emp) && conf.wlz && conf.wlz.bud.length ? `<button data-t="wlz" style="min-height:56px;font-size:17px">✍️ Podpisy WLZ</button>` : ''}
       <button data-t="x" style="min-height:52px;font-size:17px;font-weight:400">Anuluj</button></div>`);
     $('mod').onclick = e => {
       const t = e.target.closest('button') && e.target.closest('button').dataset.t;
@@ -253,6 +519,7 @@ async function punchFlow(emp, card, pc) {
   if (!type) return;
   if (type === 'req') return requestFlow(emp);
   if (type === 'bal') return showBalance(emp);
+  if (type === 'wlz') return wlzStart(emp);
   const ts = Date.now();
   const prev = (() => { const a = lastBy[emp.id], b = (conf.last || {})[emp.id]; return b && (!a || b.ts > a.ts) ? b : a; })();
   if (type === 'chg' && pc) { flash(false, 'Zmiana budowy', 'Na stanowisku stałym nie można zmienić budowy – poproś szefa.'); return; }
@@ -299,7 +566,9 @@ async function punchFlow(emp, card, pc) {
   queue.push(p); store.set('queue', queue);
   lastBy[emp.id] = { type, ts, site }; store.set('last', lastBy);
   const sname = site ? (conf.budowy.find(b => b.id === site) || {}).name : 'bez budowy';
-  flash(true, (type === 'in' ? 'Wejście ' : 'Wyjście ') + hm(ts), emp.name + ' · ' + sname + (mode === 'gps' ? ' (GPS)' : mode === 'reka' ? ' (wybrana ręcznie)' : ''));
+  const sub = emp.name + ' · ' + sname + (mode === 'gps' ? ' (GPS)' : mode === 'reka' ? ' (wybrana ręcznie)' : '');
+  if (type === 'in' && wlzOk(emp) && (myTasks(emp).length || todayPlan().length)) dayScreen(emp, 'Wejście ' + hm(ts), sub);
+  else flash(true, (type === 'in' ? 'Wejście ' : 'Wyjście ') + hm(ts), sub);
   $('lastInfo').textContent = 'Ostatnie: ' + emp.name + ' – ' + (type === 'in' ? 'wejście ' : 'wyjście ') + hm(ts);
   status(); sync();
 }
@@ -394,7 +663,7 @@ async function startTerm() {
 $('toPanel').onclick = () => openPanel();
 
 /* ================= PANEL ================= */
-const TABS = [['dzis', 'Dziś'], ['ewid', 'Ewidencja'], ['budowy', 'Budowy'], ['urlopy', 'Urlopy'], ['odbicia', 'Odbicia'], ['mapa', 'Mapa'], ['prac', 'Pracownicy'], ['koszty', 'Koszty'], ['sprzet', 'Sprzęt i auta'], ['ust', 'Ustawienia']];
+const TABS = [['dzis', 'Dziś'], ['ewid', 'Ewidencja'], ['budowy', 'Budowy'], ['urlopy', 'Urlopy'], ['odbicia', 'Odbicia'], ['mapa', 'Mapa'], ['prac', 'Pracownicy'], ['koszty', 'Koszty'], ['sprzet', 'Sprzęt i auta'], ['wlz', 'Podpisy WLZ'], ['zad', 'Zadania'], ['ust', 'Ustawienia']];
 let S = {};
 const roundMin = p => C.empSettings(p, S).round;
 const roundLabel = r => typeof r === 'string' ? 'do pełnej godziny przy różnicy do ' + r.slice(1) + ' min' : 'do ' + r + ' min';
@@ -451,7 +720,7 @@ $('pRef').onclick = () => openPanel();
 
 async function loadAll() {
   const j = await api({ action: 'all', admin: adminPw });
-  D = { pracownicy: j.pracownicy, budowy: j.budowy, odbicia: j.odbicia.map(p => Object.assign(p, { ts: Number(p.ts) })), urlopy: j.urlopy, ustawienia: j.ustawienia || [], sprzet: j.sprzet || [], pojazdy: j.pojazdy || [], stale: j.stale || [], koszty: j.koszty || [], podjazdy: j.podjazdy || [], historia: j.historia || [] };
+  D = { pracownicy: j.pracownicy, budowy: j.budowy, odbicia: j.odbicia.map(p => Object.assign(p, { ts: Number(p.ts) })), urlopy: j.urlopy, ustawienia: j.ustawienia || [], sprzet: j.sprzet || [], pojazdy: j.pojazdy || [], stale: j.stale || [], koszty: j.koszty || [], podjazdy: j.podjazdy || [], historia: j.historia || [], wlz_bud: j.wlz_bud || [], wlz_rows: j.wlz_rows || [], wlz_plan: j.wlz_plan || [], zadania: j.zadania || [] };
   S = Object.fromEntries(D.ustawienia.map(r => [r.id, r.value]));
   applyTypes();
   conf = { pracownicy: D.pracownicy.map(p => ({ id: p.id, name: p.name, pin: p.pin, cards: p.cards, active: p.active, leaveDays: p.leaveDays, contract: p.contract, cStart: p.cStart, cEnd: p.cEnd, limits: p.limits, cfg: p.cfg })), budowy: D.budowy, urlopy: D.urlopy, types: S.types || '[]', last: conf.last || {}, at: Date.now() };
@@ -511,7 +780,7 @@ const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(
 
 function render() {
   cardHandler = null;
-  ({ wiecej: rWiecej, dzis: rDzis, ewid: rEwid, budowy: rBud, urlopy: rUrl, odbicia: rOdb, mapa: rMapa, prac: rPrac, koszty: rKoszty, sprzet: rSprz, ust: rUst })[tab]();
+  ({ wiecej: rWiecej, dzis: rDzis, ewid: rEwid, budowy: rBud, urlopy: rUrl, odbicia: rOdb, mapa: rMapa, prac: rPrac, koszty: rKoszty, sprzet: rSprz, wlz: rWlz, zad: rZad, ust: rUst })[tab]();
 }
 
 /* ---- Dziś ---- */
@@ -759,6 +1028,8 @@ function siteForm(b, isNew) {
 function confirmIn(id) { const b = $(id); if (b.dataset.c) return true; b.dataset.c = 1; b.textContent = 'Na pewno? Kliknij ponownie'; return false; }
 
 const TILE_ICO = {
+  wlz: '<path d="M4 20h16"/><path d="M6 16c3-6 5-9 7-8s-2 6 0 6 3-4 5-4"/>',
+  zad: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>',
   ewid: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4v-1h6v1M9 12l2 2 4-4"/>',
   budowy: '<path d="M4 21V8l8-5 8 5v13"/><path d="M9 21v-6h6v6"/>',
   mapa: '<circle cx="12" cy="11" r="3"/><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/>',
@@ -768,7 +1039,7 @@ const TILE_ICO = {
 };
 function rWiecej() {
   const svg = k => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${TILE_ICO[k] || ''}</svg>`;
-  const tiles = [['ewid', 'Ewidencja'], ['prac', 'Pracownicy'], ['budowy', 'Budowy'], ['mapa', 'Mapa'], ['sprzet', 'Sprzęt i auta']];
+  const tiles = [['ewid', 'Ewidencja'], ['prac', 'Pracownicy'], ['wlz', 'Podpisy WLZ'], ['zad', 'Zadania'], ['budowy', 'Budowy'], ['mapa', 'Mapa'], ['sprzet', 'Sprzęt i auta']];
   $('pm').innerHTML = `<div class="tgrid">${tiles.map(([k, n]) => `<button class="tl" data-go="${k}">${svg(k)}<b>${n}</b></button>`).join('')}</div>
     <div class="card mlist">
       <div class="who" style="padding:8px 0 12px">${av(S.bossName || 'Mateusz')}<div><b>${esc(S.bossName || 'Mateusz')}</b><div class="sm mut">${esc(S.email || 'biuro.eleand@gmail.com')}</div></div></div>
@@ -778,6 +1049,126 @@ function rWiecej() {
     </div>`;
   $('pm').querySelectorAll('[data-go]').forEach(b => b.onclick = () => goTab(b.dataset.go));
   $('wTerm').onclick = () => $('pBack').click(); $('wRef').onclick = () => $('pRef').click();
+}
+
+
+/* ---- Panel: Podpisy WLZ ---- */
+let wlzSel = '', wlzView = 'lista', wlzPrDate = true;
+function rWlz() {
+  const buds = D.wlz_bud.slice().sort((a, b) => (Number(b.active) !== 0) - (Number(a.active) !== 0) || String(b.created || '').localeCompare(String(a.created || '')));
+  if (wlzSel && !buds.find(b => b.id === wlzSel)) wlzSel = '';
+  if (!wlzSel && buds.length) wlzSel = buds[0].id;
+  const row = (b, f) => D.wlz_rows.find(r => r.bud === b && String(r.flat) === String(f));
+  const card = b => { const f = wlzFlats(b), S0 = x => wlzState(row(b.id, x.n), b), ok = f.filter(x => S0(x) === 'signed').length, br = f.filter(x => S0(x) === 'na').length, bz = f.filter(x => S0(x) === 'partial' || S0(x) === 'inc').length;
+    const st = Number(b.active) === 0 ? ['tag g', 'zakończona'] : ok ? ['tag y', 'w trakcie'] : ['tag', 'planowana'];
+    return `<button class="card wcard${b.id === wlzSel ? ' sel' : ''}" data-wb="${esc(b.id)}"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(b.name)}</b><span class="${st[0]}">${st[1]}</span></div><div class="sm mut">${f.length} mieszkań · podpisane ${ok}${br ? ' · brak ' + br : ''}${bz ? ' · bez podpisu ' + bz : ''}</div><div class="wbar" style="margin-top:8px"><i style="width:${f.length ? ok / f.length * 100 : 0}%"></i></div></button>`; };
+  const b = buds.find(x => x.id === wlzSel);
+  let body = '';
+  if (b) {
+    const seg = [['lista', 'Mieszkania'], ['plan', 'Harmonogram'], ['druk', 'Tabela do druku'], ['ust', 'Ustawienia']].map(([k, n]) => `<button data-wv="${k}" class="${wlzView === k ? 'on' : ''}">${n}</button>`).join('');
+    body = `<h3>${esc(b.name)}</h3><div class="wseg">${seg}</div><div id="wBody"></div>`;
+  }
+  $('pm').innerHTML = `<div class="row" style="align-items:center"><div><p class="sm mut" style="margin:0">Podpisy lokatorów przy remontach WLZ. Pracownicy zbierają je na telefonie firmowym (sam PIN), instalator zapisuje się sam.</p></div><div style="flex:0 0 auto"><button class="pri" id="wNew">+ Nowy budynek</button></div></div>
+    ${buds.length ? `<div class="wcards">${buds.map(card).join('')}</div>` : '<p class="mut">Brak budynków. Dodaj pierwszy przyciskiem „+ Nowy budynek”.</p>'}${body}`;
+  $('wNew').onclick = () => { wlzSel = ''; wlzView = 'ust'; wlzEdit(null); };
+  $('pm').querySelectorAll('[data-wb]').forEach(x => x.onclick = () => { wlzSel = x.dataset.wb; rWlz(); });
+  $('pm').querySelectorAll('[data-wv]').forEach(x => x.onclick = () => { wlzView = x.dataset.wv; rWlz(); });
+  if (!b) return;
+  if (wlzView === 'ust') return wlzEdit(b);
+  if (wlzView === 'plan') return wlzPlanView(b);
+  if (wlzView === 'druk') return wlzPrintView(b);
+  const cols = wlzCols(b), flats = wlzFlats(b);
+  $('wBody').innerHTML = `<div class="scroll"><table class="wtab"><thead><tr><th>Nr</th>${cols.map(c => `<th>${esc(c.n)}</th>`).join('')}<th>Status</th><th>Kiedy · kto</th><th>Podpis</th><th></th></tr></thead><tbody>
+    ${flats.map(f => { const r = row(b.id, f.n), v = C.jp(r && r.vals) || {}, s0 = wlzState(r, b), st = r && s0 !== 'empty' && WLZ_ST[s0];
+      return `<tr><td><b>${esc(f.n)}</b>${f.kl ? `<div class="sm mut">kl. ${esc(f.kl)}</div>` : ''}</td>${cols.map(c => `<td>${wlzVal(c, v[c.id])}</td>`).join('')}
+        <td>${st ? `<span class="tag ${st[0]}">${st[1]}</span>` : ''}${r && r.na ? `<div class="sm" style="color:var(--r)">${esc(r.na)}</div>` : ''}${r && r.note ? `<div class="sm mut">${esc(r.note)}</div>` : ''}</td>
+        <td class="sm">${r ? esc(new Date(Number(r.ts)).toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })) + '<br>' + esc(empName(r.who) || '') : ''}</td>
+        <td>${sigSvg(sigOf(r), 36)}${r && r.signer ? `<div class="sm mut">${esc(r.signer)}</div>` : ''}</td>
+        <td>${r ? `<button data-wdel="${esc(r.id)}" class="sm">Usuń wpis</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div>`;
+  $('wBody').querySelectorAll('[data-wdel]').forEach(x => x.onclick = guard(async () => { if (!confirmIn2(x)) return; await del('wlz_rows', x.dataset.wdel); rWlz(); }));
+}
+function wlzEdit(b) {
+  const nb = !b; b = b || { id: 'w' + uid(), name: '', site: '', addr: '', coop: '', flats: '', cols: WLZ_COLS_DEF, active: 1, created: Date.now() };
+  const html = `<div class="card"><h3 style="margin-top:0">${nb ? 'Nowy budynek' : 'Ustawienia budynku'}</h3>
+    <div class="row"><div><label for="wbN">Nazwa (np. Jagodowa 11)</label><input id="wbN" value="${esc(b.name)}"></div><div><label for="wbS">Budowa (do kosztów i odbić)</label><select id="wbS">${siteOptions(b.site)}</select></div></div>
+    <div class="row"><div><label for="wbA">Adres na wydruku</label><input id="wbA" value="${esc(b.addr || '')}" placeholder="ul. Jagodowa 11, Kraków"></div><div><label for="wbC">Spółdzielnia / zarządca</label><input id="wbC" value="${esc(b.coop || '')}" placeholder="SM Ruczaj-Zaborze"></div></div>
+    <label for="wbF">Mieszkania – jedna klatka w linii, zakresy z myślnikiem</label><textarea id="wbF" rows="4" placeholder="1: 1-8&#10;2: 9-16">${esc(b.flats || '')}</textarea>
+    <p class="sm mut">Np. „1: 1-8” = klatka 1, mieszkania 1–8. Bez klatek wystarczy „1-16”. Pojedyncze numery po przecinku: „1-10, 12, 12A”.</p>
+    <label for="wbK">Co wykonano – kolumny tabeli (jedna w linii)</label><textarea id="wbK" rows="6">${esc(b.cols || WLZ_COLS_DEF)}</textarea>
+    <p class="sm mut">Dopisek „(nr)” na końcu = pole do wpisania (np. numer klucza), reszta to kratki do odhaczenia.</p>
+    <label class="chk"><input type="checkbox" id="wbAct" ${Number(b.active) !== 0 ? 'checked' : ''}> Aktywny – widoczny na telefonie firmowym</label>
+    <div class="row" style="margin-top:10px"><div><button class="pri" id="wbOk">Zapisz</button></div>${nb ? '<div><button id="wbX">Anuluj</button></div>' : `<div><button class="dan" id="wbDel">Usuń budynek</button></div>`}</div></div>`;
+  if (nb) $('pm').innerHTML = html; else $('wBody').innerHTML = html;
+  $('wbOk').onclick = guard(async () => {
+    if (!$('wbN').value.trim()) return toast('Podaj nazwę');
+    if (!wlzFlats({ flats: $('wbF').value }).length) return toast('Wpisz mieszkania');
+    Object.assign(b, { name: $('wbN').value.trim(), site: $('wbS').value, addr: $('wbA').value.trim(), coop: $('wbC').value.trim(), flats: $('wbF').value.trim(), cols: $('wbK').value.trim() || WLZ_COLS_DEF, active: $('wbAct').checked ? 1 : 0 });
+    await save('wlz_bud', b); wlzSel = b.id; wlzView = 'lista'; toast('Zapisano'); rWlz();
+  });
+  if ($('wbX')) $('wbX').onclick = () => { wlzView = 'lista'; rWlz(); };
+  if ($('wbDel')) $('wbDel').onclick = guard(async () => { if (!confirmIn2($('wbDel'))) return; await del('wlz_bud', b.id); wlzSel = ''; wlzView = 'lista'; rWlz(); });
+}
+function wlzPlanView(b) {
+  const list = D.wlz_plan.filter(x => x.bud === b.id).sort((x, y) => (x.date + x.time) < (y.date + y.time) ? -1 : 1);
+  const today = C.ymd(new Date());
+  $('wBody').innerHTML = `<div class="card"><b>Dodaj do harmonogramu</b><div class="row"><div><label for="wpD">Dzień</label><input type="date" id="wpD" value="${today}"></div><div><label for="wpT">Godzina</label><input type="time" id="wpT" value="08:00"></div><div><label for="wpF">Mieszkania</label><input id="wpF" placeholder="1, 2"></div></div>
+    <label for="wpN">Uwaga (opcjonalnie)</label><input id="wpN"><div class="row" style="margin-top:8px"><div><button class="pri" id="wpOk">Dodaj</button></div></div>
+    <p class="sm mut">Pracownicy widzą dzisiejszy harmonogram na telefonie firmowym po odbiciu wejścia i w „Podpisy WLZ”.</p></div>
+    ${list.length ? `<div class="scroll"><table><tbody>${list.map(x => `<tr class="${String(x.date) < today ? 'mut' : ''}"><td class="nowrap">${dmy(x.date)}</td><td>${esc(x.time || '')}</td><td><b>m. ${esc(x.flats)}</b>${x.note ? ` <span class="sm mut">${esc(x.note)}</span>` : ''}</td><td><button data-wpdel="${esc(x.id)}">Usuń</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="mut">Harmonogram pusty.</p>'}`;
+  $('wpOk').onclick = guard(async () => { if (!$('wpD').value || !$('wpF').value.trim()) return toast('Podaj dzień i mieszkania');
+    await save('wlz_plan', { id: 'wp' + uid(), bud: b.id, date: $('wpD').value, time: $('wpT').value, flats: $('wpF').value.trim(), note: $('wpN').value.trim() }); toast('Dodano'); rWlz(); });
+  $('wBody').querySelectorAll('[data-wpdel]').forEach(x => x.onclick = guard(async () => { await del('wlz_plan', x.dataset.wpdel); rWlz(); }));
+}
+function wlzVal(c, v, pr) {
+  if (c.t === 'txt') return esc(v || '');
+  if (c.t === 'dzw') { const x = WLZ_DZW.find(z => z[0] === v); return x ? esc(x[3]) : ''; }
+  if (v === true) return pr ? 'TAK' : '<span style="color:var(--g);font-weight:700">TAK</span>';
+  if (v === false) return pr ? 'NIE' : '<span style="color:var(--r);font-weight:700">NIE</span>';
+  if (v === 'ist') { const w = String(c.n).trim().split(/\s+/)[0].toLowerCase(); return /(a|i)$/.test(w) ? 'istniejąca' : /(o|e|um|ę)$/.test(w) ? 'istniejące' : 'istniejący'; }
+  return '';
+}
+function wlzTableHtml(b, withDate) {
+  const cols = wlzCols(b), flats = wlzFlats(b);
+  const row = f => D.wlz_rows.find(r => r.bud === b.id && String(r.flat) === String(f));
+  return `<div class="wpr"><div class="wprh"><img src="logo.png" alt=""><div><b>${esc(b.addr || b.name)}</b><span>Potwierdzenie wykonania prac – remont WLZ${b.coop ? ' · ' + esc(b.coop) : ''}</span></div></div>
+    <table><thead><tr><th>Nr</th>${cols.map(c => `<th>${esc(c.n)}</th>`).join('')}${withDate ? '<th>Data</th>' : ''}<th style="width:30%">Podpis lokatora / uwagi</th></tr></thead><tbody>
+    ${flats.map(f => { const r = row(f.n), v = C.jp(r && r.vals) || {};
+      const sg = sigOf(r), sig = sg ? sigSvg(sg, 34) + (r.note ? `<div class="wg">${esc(r.note)}</div>` : '') : r && r.na ? '<span class="wr">pomimo prób nie udostępniono mieszkania</span>' : r && r.note ? `<span class="wg">${esc(r.note)}</span>` : '';
+      const dt = r && !r.na && (r.doneAt || r.ts) ? new Date(Number(r.doneAt || r.ts)) : null;
+      return `<tr><td><b>${esc(f.n)}</b></td>${cols.map(c => `<td>${wlzVal(c, v[c.id], true)}</td>`).join('')}${withDate ? `<td class="nowrap">${dt ? esc(dt.toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })) : ''}</td>` : ''}<td>${sig}</td></tr>`; }).join('')}</tbody></table>
+    <p class="wprf">FHU „Ele-and” s.c. • ul. Reduta 48/90, 31-241 Kraków • NIP 6831003406 • tel. 793 244 955 • biuro.eleand@gmail.com</p></div>`;
+}
+function wlzPrintView(b) {
+  $('wBody').innerHTML = `<label class="chk"><input type="checkbox" id="wpDate" ${wlzPrDate ? 'checked' : ''}> Pokaż datę i godzinę wykonania</label>
+    <div class="row"><div><button class="pri" id="wPr">Drukuj / zapisz PDF</button></div></div><div class="card" style="overflow:auto">${wlzTableHtml(b, wlzPrDate)}</div>`;
+  $('wpDate').onchange = () => { wlzPrDate = $('wpDate').checked; wlzPrintView(b); };
+  $('wPr').onclick = () => { $('print').innerHTML = `<div class="pg land">${wlzTableHtml(b, wlzPrDate)}</div>`; setTimeout(() => window.print(), 150); };
+}
+
+/* ---- Panel: Zadania na dziś ---- */
+function rZad() {
+  const emps = D.pracownicy.filter(p => Number(p.active) !== 0 && wlzOk(p));
+  const tmr = C.ymd(new Date(Date.now() + 864e5)), today = C.ymd(new Date());
+  const who = t => String(t.emps || 'all') === 'all' ? 'wszyscy' : String(t.emps).split(',').map(i => (empName(i) || '?').split(' ')[0]).join(', ');
+  const open = D.zadania.filter(t => !t.doneTs).sort((a, b) => String(a.date) < String(b.date) ? -1 : 1);
+  const done = D.zadania.filter(t => t.doneTs && Date.now() - Number(t.doneTs) < 14 * 864e5).sort((a, b) => b.doneTs - a.doneTs);
+  $('pm').innerHTML = `<div class="card"><b>Nowe zadanie</b><textarea id="zT" rows="2" placeholder="np. Zabrać drabinę 3 m z magazynu" style="margin-top:8px"></textarea>
+    <label>Dla kogo</label><div class="zchips">${emps.map(p => `<button data-ze="${esc(p.id)}">${esc(p.name.split(' ')[0])}</button>`).join('')}<button data-ze="all" class="on">Wszyscy</button></div>
+    <div class="row"><div><label for="zD">Pokaż od dnia</label><input type="date" id="zD" value="${tmr}"></div><div style="flex:0 0 auto"><button class="pri" id="zOk">Dodaj zadanie</button></div></div>
+    <p class="sm mut">Pracownik zobaczy zadanie na telefonie firmowym po odbiciu wejścia (i po wpisaniu samego PIN-u) i odhaczy „zrobione”. Niezrobione zostają na kolejne dni. Andrzej tego nie widzi.</p></div>
+    <h3>Otwarte (${open.length})</h3>${open.length ? `<div class="card plist">${open.map(t => `<div class="prow"><div class="pmid"><b>${esc(t.text)}</b><div class="sm mut">${esc(who(t))} · od ${dmy(t.date)}${String(t.date) > today ? ' (jeszcze nie widać)' : ''}</div></div><button data-zdel="${esc(t.id)}">Usuń</button></div>`).join('')}</div>` : '<p class="mut">Brak otwartych zadań.</p>'}
+    <h3>Zrobione (14 dni)</h3>${done.length ? `<div class="card plist">${done.map(t => `<div class="prow"><div class="pmid"><b style="text-decoration:line-through;color:var(--mut)">${esc(t.text)}</b><div class="sm"><span class="tag g">✓ ${esc((empName(t.doneBy) || '').split(' ')[0])} · ${esc(new Date(Number(t.doneTs)).toLocaleString('pl-PL', { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}</span></div></div><button data-zdel="${esc(t.id)}">Usuń</button></div>`).join('')}</div>` : '<p class="mut">—</p>'}`;
+  $('pm').querySelectorAll('[data-ze]').forEach(b => b.onclick = () => {
+    if (b.dataset.ze === 'all') { $('pm').querySelectorAll('[data-ze]').forEach(x => x.classList.toggle('on', x === b)); return; }
+    b.classList.toggle('on'); const any = [...$('pm').querySelectorAll('[data-ze]:not([data-ze="all"]).on')].length; $('pm').querySelector('[data-ze="all"]').classList.toggle('on', !any);
+  });
+  $('zOk').onclick = guard(async () => {
+    const t = $('zT').value.trim(); if (!t) return toast('Wpisz treść zadania');
+    const sel = [...$('pm').querySelectorAll('[data-ze]:not([data-ze="all"]).on')].map(x => x.dataset.ze);
+    await save('zadania', { id: 'z' + uid(), text: t, emps: sel.length ? sel.join(',') : 'all', date: $('zD').value || today, doneBy: '', doneTs: '', created: Date.now() });
+    toast('Dodano zadanie'); rZad();
+  });
+  $('pm').querySelectorAll('[data-zdel]').forEach(b => b.onclick = guard(async () => { if (!confirmIn2(b)) return; await del('zadania', b.dataset.zdel); rZad(); }));
 }
 
 /* ---- Koszty: rozliczenie budów, Konserwacja Oświecenia, podjazdy ---- */
