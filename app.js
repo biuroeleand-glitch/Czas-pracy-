@@ -15,6 +15,8 @@ const store = {
 };
 let cfg = store.get('cfg', null);
 let conf = store.get('conf', { pracownicy: [], budowy: [] });
+function normConf() { conf.pracownicy = conf.pracownicy || []; conf.budowy = conf.budowy || []; conf.urlopy = conf.urlopy || []; conf.zadania = conf.zadania || []; const w = conf.wlz || {}; conf.wlz = { bud: w.bud || [], rows: w.rows || [], plan: w.plan || [] }; }
+normConf();
 let queue = store.get('queue', []);
 let lastBy = store.get('last', {});
 let adminPw = store.get('adm', null);
@@ -55,6 +57,7 @@ $('sSave').onclick = async () => {
 async function loadConf() {
   const j = await api({ action: 'config', key: cfg.key });
   conf = { pracownicy: j.pracownicy, budowy: j.budowy, urlopy: j.urlopy || [], types: j.types || '[]', last: j.last || {}, wlz: j.wlz || { bud: [], rows: [], plan: [] }, zadania: j.zadania || [], at: Date.now() };
+  normConf();
   wlzOverlay();
   store.set('conf', conf);
   S.types = conf.types; applyTypes();
@@ -130,6 +133,7 @@ async function startNfc(fromClick) {
   }
 }
 $('nfcBtn').onclick = () => startNfc(true);
+function pinLabel() { $('pinBtn').innerHTML = (firmDev() ? '✍️ Podpisy WLZ · zadania · urlop' : '🗓️ Urlop · zadania') + ' <small>– bez karty, sam PIN</small>'; }
 $('pinBtn').onclick = () => { if (!conf || !conf.pracownicy) return toast('Brak danych – poczekaj na połączenie'); pinOnly(); };
 
 // czytnik USB w trybie klawiatury: szybkie znaki zakończone Enterem
@@ -156,7 +160,9 @@ function onCard(serial) {
 
 
 /* ================= PODPISY WLZ + ZADANIA NA DZIŚ (terminal) ================= */
-const wlzOk = emp => !!emp && !C.empSettings(emp).quiet && !emp.device && !C.jp(emp.cfg).noWlz;
+const firmDev = () => !!store.get('firm', 0) && !pcSt;
+const wlzOk = emp => crewOk(emp) && firmDev();
+const crewOk = emp => !!emp && !C.empSettings(emp).quiet && !emp.device && !C.jp(emp.cfg).noWlz;
 function wlzFlats(b) {
   const out = [];
   String(b.flats || '').split(/\n/).forEach(line => {
@@ -276,7 +282,7 @@ function bindTasks(emp, redraw) {
 function dayScreen(emp, title, sub) {
   const draw = () => {
     screen(`<div class="card" style="text-align:center;background:var(--gs);border-color:var(--g)"><div style="font-size:40px;line-height:1;color:var(--g)">✓</div><h2 style="margin:6px 0 0">${esc(title)}</h2><p class="mut" style="margin:2px 0 0">${esc(sub)}</p></div>
-      ${tasksHtml(emp)}${planHtml()}<div class="big"><button class="pri" id="dsOk">OK, zaczynam</button></div>`);
+      ${tasksHtml(emp)}${firmDev() ? planHtml() : ''}<div class="big"><button class="pri" id="dsOk">OK, zaczynam</button></div>`);
     bindTasks(emp, draw); $('dsOk').onclick = closeMod;
   };
   draw(); modTimer = setTimeout(closeMod, 120000);
@@ -285,7 +291,7 @@ function dayScreen(emp, title, sub) {
 async function pinOnly() {
   const emps = conf.pracownicy.filter(p => Number(p.active) !== 0 && p.pin && !p.device);
   const emp = await new Promise(res => {
-    modal(`<h2>Kim jesteś?</h2><p class="mut">Sam PIN – podpisy WLZ, zadania i urlop. Do odbicia wejścia/wyjścia potrzebna jest karta.</p>
+    modal(`<h2>Kim jesteś?</h2><p class="mut">Sam PIN – ${firmDev() ? 'podpisy WLZ, ' : ''}zadania i urlop. Do odbicia wejścia/wyjścia potrzebna jest karta.</p>
       <div class="list">${emps.map(p => `<button data-e="${esc(p.id)}"><b>${esc(p.name)}</b></button>`).join('')}<button data-e="">Anuluj</button></div>`);
     $('mod').onclick = e => { const b = e.target.closest('button[data-e]'); if (!b) return; res(b.dataset.e ? emps.find(p => p.id === b.dataset.e) : null); };
   });
@@ -295,7 +301,7 @@ async function pinOnly() {
 }
 function empMenu(emp) {
   const draw = () => {
-    screen(`<p class="mut">${esc(emp.name)} · ${hm(Date.now())}</p><h2>Co chcesz zrobić?</h2>${wlzOk(emp) ? tasksHtml(emp) + planHtml() : ''}
+    screen(`<p class="mut">${esc(emp.name)} · ${hm(Date.now())}</p><h2>Co chcesz zrobić?</h2>${crewOk(emp) ? tasksHtml(emp) + (firmDev() ? planHtml() : '') : ''}
       <div class="big">${wlzOk(emp) && conf.wlz.bud.length ? '<button class="pri" data-m="wlz">✍️ Podpisy WLZ</button>' : ''}
       <div class="row"><button data-m="req" style="min-height:56px;font-size:17px">Wniosek o urlop</button><button data-m="bal" style="min-height:56px;font-size:17px">Mój urlop</button></div>
       <button data-m="x" style="min-height:52px;font-size:17px;font-weight:400">Zamknij</button></div>`);
@@ -459,7 +465,8 @@ function askPin(emp, sub) {
         if (k === 'b') { pin = pin.slice(0, -1); return draw(); }
         if (pin.length < 4) pin += k;
         if (pin.length < 4) return draw();
-        const h = await pinHash(emp.id, pin);
+        draw('Sprawdzam…');
+        let h = ''; try { h = await pinHash(emp.id, pin); } catch (err) { pin = ''; return draw('Błąd sprawdzania PIN-u – odśwież stronę'); }
         if (h === String(emp.pin)) return res(true);
         tries++; pin = '';
         if (tries >= 3) { flash(false, 'Błędny PIN', 'Trzy nieudane próby.'); return res(null); }
@@ -567,7 +574,7 @@ async function punchFlow(emp, card, pc) {
   lastBy[emp.id] = { type, ts, site }; store.set('last', lastBy);
   const sname = site ? (conf.budowy.find(b => b.id === site) || {}).name : 'bez budowy';
   const sub = emp.name + ' · ' + sname + (mode === 'gps' ? ' (GPS)' : mode === 'reka' ? ' (wybrana ręcznie)' : '');
-  if (type === 'in' && wlzOk(emp) && (myTasks(emp).length || todayPlan().length)) dayScreen(emp, 'Wejście ' + hm(ts), sub);
+  if (type === 'in' && crewOk(emp) && (myTasks(emp).length || (firmDev() && todayPlan().length))) dayScreen(emp, 'Wejście ' + hm(ts), sub);
   else flash(true, (type === 'in' ? 'Wejście ' : 'Wyjście ') + hm(ts), sub);
   $('lastInfo').textContent = 'Ostatnie: ' + emp.name + ' – ' + (type === 'in' ? 'wejście ' : 'wyjście ') + hm(ts);
   status(); sync();
@@ -578,17 +585,40 @@ const confEmp = emp => conf.pracownicy.find(p => p.id === emp.id) || emp;
 const myLeaves = emp => (conf.urlopy || []).concat(queue.filter(q => q.kind === 'req').map(q => Object.assign({}, q, { status: 'wniosek' })))
   .filter((l, i, a) => a.findIndex(x => x.id === l.id) === i);
 const stTag = l => l.status === 'wniosek' ? '<span class="tag y">czeka na akceptację</span>' : l.status === 'odrzucony' ? '<span class="tag r">odrzucony</span>' : '<span class="tag g">zatwierdzony</span>';
-function showBalance(emp) {
+
+/* ---- kalendarz urlopów pracownika (terminal „Mój urlop” i portal) ---- */
+function empCalHtml(leaves, ym) {
+  const [y, m] = ym.split('-').map(Number), first = new Date(y, m - 1, 1), days = new Date(y, m, 0).getDate(), today = C.ymd(new Date());
+  const lead = (first.getDay() + 6) % 7, cells = [];
+  for (let i = 0; i < lead; i++) cells.push('<i></i>');
+  for (let d = 1; d <= days; d++) {
+    const k = y + '-' + C.pad(m) + '-' + C.pad(d), dt = new Date(y, m - 1, d), hol = C.holidayName(k), we = dt.getDay() === 0 || dt.getDay() === 6;
+    const l = leaves.find(x => x.status !== 'odrzucony' && String(x.from) <= k && String(x.to) >= k);
+    const col = l ? (LV_COL[l.type] || '#d6d0c4') : '';
+    const cls = ['cd', we ? 'we' : '', hol ? 'hol' : '', k === today ? 'td' : '', l && l.status === 'wniosek' ? 'pend' : ''].filter(Boolean).join(' ');
+    cells.push(`<span class="${cls}" style="${l && !we && !hol ? (l.status === 'wniosek' ? '--c:' + col : 'background:' + col) : ''}" title="${esc(hol || (l ? (C.LEAVE[l.type] ? C.LEAVE[l.type].n : l.type) + (l.status === 'wniosek' ? ' – czeka' : '') : ''))}">${d}${l && !we && !hol ? `<small>${esc((C.LEAVE[l.type] || {}).c || '')}</small>` : ''}</span>`);
+  }
+  const used = [...new Set(leaves.filter(x => x.status !== 'odrzucony' && String(x.from).slice(0, 7) <= ym && String(x.to).slice(0, 7) >= ym).map(x => x.type))];
+  return `<div class="ecal"><div class="ecalh"><button data-cal="-1" aria-label="Poprzedni miesiąc">‹</button><b>${esc(monthTitle(ym))}</b><button data-cal="1" aria-label="Następny miesiąc">›</button></div>
+    <div class="ecalg"><em>pn</em><em>wt</em><em>śr</em><em>cz</em><em>pt</em><em>sb</em><em>nd</em>${cells.join('')}</div>
+    <div class="ecall">${used.map(t => `<span><i style="background:${LV_COL[t] || '#d6d0c4'}"></i>${esc(C.LEAVE[t] ? C.LEAVE[t].n : t)}</span>`).join('')}<span><i class="p"></i>czeka na akceptację</span><span><i style="background:#fde8e8;border:1px solid var(--r)"></i>święto</span></div></div>`;
+}
+const calShift = (ym, d) => { const [y, m] = ym.split('-').map(Number), x = new Date(y, m - 1 + d, 1); return x.getFullYear() + '-' + C.pad(x.getMonth() + 1); };
+let balMon = '';
+function showBalance(emp, keep) {
   const p = confEmp(emp), Y = new Date().getFullYear(), today = C.ymd(new Date());
   const all = myLeaves(emp), led = C.leaveLedger(p, all, Y)[Y], sp = C.usedSplit(p, all, Y, today);
   const mine = all.filter(l => l.emp === emp.id && (String(l.to) >= today || l.status)).sort((a, b) => a.from < b.from ? -1 : 1).slice(-12);
+  if (!keep) balMon = today.slice(0, 7);
   modal(`<p class="mut">${esc(p.name)}</p><h2>Mój urlop ${Y}</h2>
     <div class="kpis"><div class="kpi"><b>${led.left}</b><span>zostało dni</span></div><div class="kpi"><b>${sp.plan}</b><span>zaplanowane</span></div><div class="kpi"><b>${sp.done}</b><span>wykorzystane</span></div><div class="kpi"><b>${led.naz} / 4</b><span>na żądanie</span></div></div>
     <p class="sm mut">Przysługuje ${led.entitled} dni${led.carryIn ? ' + ' + led.carryIn + ' zaległego z poprzednich lat (do wykorzystania do 30 września)' : ''}.</p>
+    ${empCalHtml(all.filter(l => l.emp === emp.id), balMon)}
     <h3>Moje urlopy i wnioski</h3>
     ${mine.length ? mine.map(l => `<div class="card" style="margin:6px 0"><b>${dmy(l.from)}${l.to !== l.from ? ' – ' + dmy(l.to) : ''}</b> · ${esc(C.LEAVE[l.type] ? C.LEAVE[l.type].n : l.type)} (${esc(l.days)} dni) ${stTag(l)}${l.reply ? `<div class="sm">Szef: ${esc(l.reply)}</div>` : ''}</div>`).join('') : '<p class="mut">Brak zaplanowanych urlopów.</p>'}
     <div class="big"><button class="pri" data-b="req">Złóż wniosek o urlop</button><button data-b="x" style="min-height:52px;font-size:17px;font-weight:400">Zamknij</button></div>`);
-  $('mod').onclick = e => { const b = e.target.closest('button[data-b]'); if (!b) return; if (b.dataset.b === 'req') requestFlow(emp); else closeMod(); };
+  $('mod').onclick = e => { const c = e.target.closest('button[data-cal]'); if (c) { balMon = calShift(balMon, Number(c.dataset.cal)); clearTimeout(modTimer); return showBalance(emp, true); }
+    const b = e.target.closest('button[data-b]'); if (!b) return; if (b.dataset.b === 'req') requestFlow(emp); else closeMod(); };
 }
 function requestFlow(emp) {
   const p = confEmp(emp), today = C.ymd(new Date());
@@ -655,7 +685,7 @@ function pcView() {
   if ($('pcGo')) $('pcGo').onclick = () => punchFlow(emp, '', pcSt);
 }
 async function startTerm() {
-  show('term'); tick(); status(); wake(); sync(); pcView();
+  show('term'); tick(); status(); wake(); sync(); pcView(); pinLabel();
   if (!pcSt && !nfcOn && store.get('nfc', 0)) {
     try { const st = await navigator.permissions.query({ name: 'nfc' }); if (st.state === 'granted') startNfc(false); } catch (e) {}
   }
@@ -723,8 +753,8 @@ async function loadAll() {
   D = { pracownicy: j.pracownicy, budowy: j.budowy, odbicia: j.odbicia.map(p => Object.assign(p, { ts: Number(p.ts) })), urlopy: j.urlopy, ustawienia: j.ustawienia || [], sprzet: j.sprzet || [], pojazdy: j.pojazdy || [], stale: j.stale || [], koszty: j.koszty || [], podjazdy: j.podjazdy || [], historia: j.historia || [], wlz_bud: j.wlz_bud || [], wlz_rows: j.wlz_rows || [], wlz_plan: j.wlz_plan || [], zadania: j.zadania || [] };
   S = Object.fromEntries(D.ustawienia.map(r => [r.id, r.value]));
   applyTypes();
-  conf = { pracownicy: D.pracownicy.map(p => ({ id: p.id, name: p.name, pin: p.pin, cards: p.cards, active: p.active, leaveDays: p.leaveDays, contract: p.contract, cStart: p.cStart, cEnd: p.cEnd, limits: p.limits, cfg: p.cfg })), budowy: D.budowy, urlopy: D.urlopy, types: S.types || '[]', last: conf.last || {}, at: Date.now() };
-  store.set('conf', conf);
+  conf = { pracownicy: D.pracownicy.map(p => ({ id: p.id, name: p.name, pin: p.pin, cards: p.cards, active: p.active, leaveDays: p.leaveDays, contract: p.contract, cStart: p.cStart, cEnd: p.cEnd, limits: p.limits, cfg: p.cfg, device: p.device, pcSite: p.pcSite })), budowy: D.budowy, urlopy: D.urlopy, types: S.types || '[]', last: conf.last || {}, wlz: { bud: D.wlz_bud.filter(b => Number(b.active) !== 0), rows: D.wlz_rows, plan: D.wlz_plan }, zadania: D.zadania, at: Date.now() };
+  normConf(); store.set('conf', conf);
 }
 const HIST_T = { odbicia: 1, urlopy: 1 };
 const histPick = (t, r) => !r ? '' : JSON.stringify(t === 'odbicia' ? { ts: Number(r.ts), type: r.type, site: r.site, note: r.note, src: r.src } : { type: r.type, from: r.from, to: r.to, days: r.days, status: r.status, note: r.note });
@@ -1147,7 +1177,7 @@ function wlzPrintView(b) {
 
 /* ---- Panel: Zadania na dziś ---- */
 function rZad() {
-  const emps = D.pracownicy.filter(p => Number(p.active) !== 0 && wlzOk(p));
+  const emps = D.pracownicy.filter(p => Number(p.active) !== 0 && crewOk(p));
   const tmr = C.ymd(new Date(Date.now() + 864e5)), today = C.ymd(new Date());
   const who = t => String(t.emps || 'all') === 'all' ? 'wszyscy' : String(t.emps).split(',').map(i => (empName(i) || '?').split(' ')[0]).join(', ');
   const open = D.zadania.filter(t => !t.doneTs).sort((a, b) => String(a.date) < String(b.date) ? -1 : 1);
@@ -1482,19 +1512,20 @@ function rUrl() {
     <div class="cal">${cells}</div>
     <div class="row" style="margin-top:12px"><div><button class="pri" id="lAdd">+ Dodaj urlop / nieobecność</button></div><div><button id="yPlan">Plan urlopów – cały rok ${yr}</button></div></div>
     </div><div data-sec="stan">
-    <h3>Stan urlopów ${yr}</h3>
+    <div class="row" style="align-items:center;margin:6px 0 4px"><div style="flex:0 0 auto"><button data-yr="-1" aria-label="Poprzedni rok">‹</button></div><h3 style="margin:0;flex:1;text-align:center">Stan urlopów ${yr}</h3><div style="flex:0 0 auto"><button data-yr="1" aria-label="Następny rok">›</button></div></div>
     <div class="scroll"><table><thead><tr><th>Pracownik</th><th class="n">Przysł. ${yr}</th><th class="n">Zaległy</th><th class="n">Wykorz.</th><th class="n">Zaplan.</th><th class="n">Zostało</th><th class="n">Na żąd.</th>${custom.filter(t => t.lim).map(t => `<th class="n">${esc(t.c)}</th>`).join('')}</tr></thead><tbody>${bal}</tbody></table></div>
     <p class="sm mut"><b>Każdy wpisany (zatwierdzony) urlop od razu pomniejsza „Zostało”</b> – także ten w przyszłości. „Wykorz.” to dni już za nami, „Zaplan.” – wpisane na kolejne dni. Urlop wypoczynkowy i na żądanie są odliczane najpierw z zaległego (z poprzednich lat), potem z bieżącego roku. Zaległy urlop trzeba wykorzystać do 30 września. Przy umowie na czas określony wymiar liczony jest proporcjonalnie do końca umowy (niepełny miesiąc = pełny, zaokrąglenie w górę).</p>
     <div class="row"><button data-cy="${yr}">Limity ${yr}</button><button id="tEdit">Rodzaje urlopów</button></div>
     </div><div data-sec="wpisy">
-    <h3>Wpisy ${yr}</h3>
+    <div class="row" style="align-items:center;margin:6px 0 4px"><div style="flex:0 0 auto"><button data-yr="-1" aria-label="Poprzedni rok">‹</button></div><h3 style="margin:0;flex:1;text-align:center">Wpisy ${yr}</h3><div style="flex:0 0 auto"><button data-yr="1" aria-label="Następny rok">›</button></div></div>
     ${list.length ? `<div class="scroll"><table><tbody>${list.map(l => `<tr><td class="nowrap">${dmy(l.from)}${l.to !== l.from ? ' – ' + dmy(l.to) : ''}</td><td>${esc(empName(l.emp))}</td><td>${esc(C.LEAVE[l.type] ? C.LEAVE[l.type].n : l.type)} ${l.status ? stTag(l) : ''}${l.note ? `<div class="sm mut">${esc(l.note)}</div>` : ''}${l.reply ? `<div class="sm mut">Odp.: ${esc(l.reply)}</div>` : ''}</td><td class="n">${esc(l.days)} dni</td><td><button data-l="${esc(l.id)}">Edytuj</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="mut">Brak wpisów.</p>'}
     </div><div data-sec="swieta">
-    <h3>Święta ustawowe ${yr}</h3>
+    <div class="row" style="align-items:center;margin:6px 0 4px"><div style="flex:0 0 auto"><button data-yr="-1" aria-label="Poprzedni rok">‹</button></div><h3 style="margin:0;flex:1;text-align:center">Święta ustawowe ${yr}</h3><div style="flex:0 0 auto"><button data-yr="1" aria-label="Następny rok">›</button></div></div>
     <div class="scroll"><table><tbody>${hols.map(([k, n]) => `<tr><td class="nowrap">${dmy(k)}</td><td>${DOW[C.parseYmd(k).getDay()]}</td><td>${esc(n)}</td></tr>`).join('')}</tbody></table></div></div>`;
   segWire(urlSec, v => { urlSec = v; });
   const mv = n => { const d = new Date(y, m - 1 + n, 1); calMonth = d.getFullYear() + '-' + C.pad(d.getMonth() + 1); rUrl(); };
   $('cPrev').onclick = () => mv(-1); $('cNext').onclick = () => mv(1);
+  $('pm').querySelectorAll('[data-yr]').forEach(b => b.onclick = () => mv(12 * Number(b.dataset.yr)));
   $('lAdd').onclick = () => leaveForm({ id: 'u' + uid(), emp: (activeEmps()[0] || {}).id, type: 'wyp', from: today, to: today, note: '' }, true);
   $('pm').querySelector('.cal').onclick = e => { const b = e.target.closest('button[data-d]'); if (b) leaveForm({ id: 'u' + uid(), emp: (activeEmps()[0] || {}).id, type: 'wyp', from: b.dataset.d, to: b.dataset.d, note: '' }, true); };
   $('pm').querySelectorAll('button[data-l]').forEach(b => b.onclick = () => leaveForm(Object.assign({}, D.urlopy.find(l => l.id === b.dataset.l))));
@@ -2105,6 +2136,9 @@ function rUst() {
     <div class="card"><b>Kopia zapasowa</b>
       <p class="sm mut">1. dnia każdego miesiąca o 3:00 cały arkusz kopiuje się na Twój Dysk Google do folderu „Czas pracy – kopie zapasowe” (trzymane są 24 ostatnie kopie). Żeby przywrócić dane, otwórz kopię i skopiuj z niej potrzebne wiersze.</p>
       <div class="row"><div><button id="uBak">Zrób kopię teraz</button></div></div></div>
+    <div class="card"><b>Telefon firmowy</b>
+      <p class="sm mut">Podpisy WLZ i harmonogram mieszkań pokazują się tylko na urządzeniu oznaczonym jako telefon firmowy. Na innych telefonach i komputerach ich nie widać (szef dalej ma je w Panelu).</p>
+      <label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input id="uFirm" type="checkbox" style="width:22px;min-height:22px" ${store.get('firm', 0) ? 'checked' : ''}> To urządzenie jest telefonem firmowym – pokazuj Podpisy WLZ</label></div>
     <div class="card"><b>Stanowisko komputerowe (dla osoby bez karty)</b>
       ${pcSt ? `<p>Ten komputer jest stanowiskiem dla: <b>${esc(empName(pcSt.emp))}</b> · oddział: <b>${esc(siteName(pcSt.site))}</b></p><button class="dan" id="pcOff">Wyłącz stanowisko na tym komputerze</button>` : `
       <p class="sm mut">Otwórz panel <b>na komputerze tej osoby</b> i ustaw stanowisko tutaj. Odbijać się będzie PIN-em, bez karty i GPS, a odbicia przypiszą się do wybranego oddziału. Z innych urządzeń jej odbicia z komputera nie zostaną przyjęte.</p>
@@ -2175,6 +2209,7 @@ function rUst() {
   $('uLinkC').onclick = async () => { try { await navigator.clipboard.writeText($('uLink').value); toast('Skopiowano link'); } catch (e) { $('uLink').select(); toast('Zaznaczono – skopiuj ręcznie'); } };
   const tolShow = () => $('uTolBox').classList.toggle('hide', $('uR').value !== 'h');
   $('uR').onchange = tolShow; tolShow();
+  $('uFirm').onchange = () => { store.set('firm', $('uFirm').checked ? 1 : 0); pinLabel(); toast($('uFirm').checked ? 'To urządzenie to telefon firmowy – Podpisy WLZ widoczne' : 'Podpisy WLZ ukryte na tym urządzeniu'); };
   if ($('pcOn')) $('pcOn').onclick = guard(async () => {
     const emp = D.pracownicy.find(p => p.id === $('pcE').value);
     if (!$('pcS').value) return toast('Wybierz oddział');
@@ -2251,7 +2286,7 @@ async function portalLoad() {
     ePage(`<p>Brak połączenia z serwerem. Sprawdź internet.</p><button id="eRe">Spróbuj ponownie</button>`); $('eRe').onclick = portalLoad;
   }
 }
-let eTab = 'pulpit', eMon = C.ymd(new Date()).slice(0, 7), eTimer = 0;
+let eTab = 'pulpit', eMon = C.ymd(new Date()).slice(0, 7), eCalMon = C.ymd(new Date()).slice(0, 7), eTimer = 0;
 const E_ICO = {
   pulpit: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
   pow: '<path d="M18 16v-5a6 6 0 0 0-12 0v5l-2 2h16z"/><path d="M10 21h4"/>',
@@ -2315,6 +2350,7 @@ function portalShow(j) {
     const up = mine.filter(l => String(l.to) >= today), past = mine.filter(l => String(l.to) < today).reverse().slice(0, 30);
     body = `<div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0">Urlopy</h2><button class="pri" id="eReq">+ Dodaj wniosek</button></div>
       <div class="etiles4">${tiles.join('')}</div>
+      <div class="ecard">${empCalHtml(j.urlopy, eCalMon)}</div>
       <h3>Nadchodzące</h3><div class="ecard elist">${up.length ? up.map(item).join('') : '<p class="mut" style="margin:0">Brak zaplanowanych urlopów.</p>'}</div>
       <h3>Minione</h3><div class="ecard elist">${past.length ? past.map(item).join('') : '<p class="mut" style="margin:0">Brak.</p>'}</div>`;
   } else {
@@ -2331,6 +2367,7 @@ function portalShow(j) {
   if (eStart) { const f = () => { const el = document.getElementById('eTimer'); if (!el) return clearInterval(eTimer); const t = Math.max(0, Math.floor((Date.now() - eStart) / 1000)); el.textContent = [Math.floor(t / 3600), Math.floor(t / 60) % 60, t % 60].map(C.pad).join(':'); }; f(); eTimer = setInterval(f, 1000); }
   if ($('eOut')) $('eOut').onclick = () => { clearInterval(eTimer); store.set('emp_login', null); E = null; eTab = 'pulpit'; portalStart(); };
   if ($('eReq')) $('eReq').onclick = portalRequest;
+  $('emp').querySelectorAll('[data-cal]').forEach(b => b.onclick = () => { eCalMon = calShift(eCalMon, Number(b.dataset.cal)); portalShow(E.data); });
   if ($('eMp')) $('eMp').onclick = () => { const [y, m] = eMon.split('-').map(Number), d = new Date(y, m - 2, 1); eMon = d.getFullYear() + '-' + C.pad(d.getMonth() + 1); portalShow(E.data); };
   if ($('eMn') && !$('eMn').disabled) $('eMn').onclick = () => { const [y, m] = eMon.split('-').map(Number), d = new Date(y, m, 1); eMon = d.getFullYear() + '-' + C.pad(d.getMonth() + 1); portalShow(E.data); };
 }
