@@ -255,7 +255,7 @@ label.chk{display:flex;gap:8px;align-items:center;color:var(--ink)}label.chk inp
 .wna{width:100%;margin:0 0 8px;color:var(--r);border:1px dashed var(--r);background:none}
 .wtel{display:inline-block;font-family:ui-monospace,monospace;font-weight:700;color:var(--b);background:#f1dec6;border-radius:8px;padding:4px 9px;margin-top:4px;text-decoration:none}
 .witem{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 10px 10px 14px;margin-bottom:8px}.witem .lab{flex:1;font-weight:600;font-size:15px}.witem input{max-width:150px;font-family:ui-monospace,monospace}
-.wseg{display:flex;gap:6px}.wseg button{min-width:56px;min-height:48px;font-weight:700;padding:8px}.wseg button.ist{font-size:12.5px}
+.witem .wseg{display:flex;gap:6px;margin:0}.witem .wseg button{min-width:56px;min-height:48px;font-weight:700;padding:8px}.witem .wseg button.ist{font-size:12.5px}
 .wseg button.on.yes{background:#2f7d4f;border-color:#2f7d4f;color:#fff}.wseg button.on.no{background:#b23b2e;border-color:#b23b2e;color:#fff}.wseg button.on.ist{background:#5c626a;border-color:#5c626a;color:#fff}
 .witem.dzw{flex-wrap:wrap;background:#f1e6cf;border-color:#8a5a0b}.witem.dzw .lab small{display:block;font-size:12px;font-weight:500;color:#8a5a0b}.witem.dzw .wseg{width:100%}.witem.dzw .wseg button{flex:1;font-size:14px}
 .miss{border-color:var(--r)!important;background:var(--rs)!important;box-shadow:0 0 0 2px var(--r)}
@@ -282,8 +282,8 @@ label.chk{display:flex;gap:8px;align-items:center;color:var(--ink)}label.chk inp
 .wna{display:block;min-height:0;height:auto;padding:12px 14px;font-size:16px;line-height:1.3;white-space:normal;text-align:center;border-width:2px;font-weight:700;background:#fff5f4}
 .wtm,.witem{border:1.5px solid #b9c1bb;box-shadow:0 1px 2px rgba(0,0,0,.08)}
 .witem b,.witem > div:first-child{color:#111;font-weight:700}
-.wseg button{background:#fff;border:2px solid #9aa39c;color:#111}
-.wseg button.on{background:var(--b);border-color:var(--b);color:#fff}
+.witem .wseg button{background:#fff;border:2px solid #9aa39c;color:#111}
+.witem .wseg button.on{background:var(--b);border-color:var(--b);color:#fff}
 .wbot{gap:6px;padding:8px 8px calc(8px + env(safe-area-inset-bottom));box-shadow:0 -2px 8px rgba(0,0,0,.12)}
 .wbot button{min-height:56px;font-size:17px;white-space:nowrap;padding:6px 8px;border:2px solid #9aa39c;background:#fff;color:#111}
 .wbot button#wPrev,.wbot button#wNext{flex:0 0 74px}
@@ -292,7 +292,8 @@ label.chk{display:flex;gap:8px;align-items:center;color:var(--ink)}label.chk inp
 .wna,.wtm,.witem,.wh{flex-shrink:0}
 .witem .lab{flex:1;min-width:0;overflow-wrap:anywhere;color:#111;font-weight:700}
 .witem .wseg{flex:0 0 auto}
-@media (max-width:400px){.witem{flex-wrap:wrap}.witem .lab{flex:1 1 100%}.witem .wseg{flex:1 1 100%}.witem .wseg button{flex:1;min-height:52px;font-size:16px}.witem input{flex:1 1 100%}}
+@media (max-width:400px){.witem{flex-wrap:wrap}.witem .lab{flex:1 1 100%}.witem .wseg{flex:1 1 100%}.witem .wseg button,.witem .wseg button.ist{flex:1;min-height:52px;font-size:16px}.witem input{flex:1 1 100%}}
+.wseg button{min-width:0;padding:6px 4px;line-height:1.15}
 </style>
 </head>
 <body>

@@ -1157,10 +1157,10 @@ function rWlz() {
   const b = buds.find(x => x.id === wlzSel);
   let body = '';
   if (b) {
-    const seg = [['lista', 'Mieszkania'], ['plan', 'Harmonogram'], ['druk', 'Tabela do druku'], ['ust', 'Ustawienia']].map(([k, n]) => `<button data-wv="${k}" class="${wlzView === k ? 'on' : ''}">${n}</button>`).join('');
+    const seg = [['lista', 'Mieszkania'], ['plan', 'Terminy'], ['druk', 'Druk'], ['ust', 'Ustawienia']].map(([k, n]) => `<button data-wv="${k}" class="${wlzView === k ? 'on' : ''}">${n}</button>`).join('');
     body = `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h3 style="margin:0;flex:1">${esc(b.name)}</h3>${Number(b.active) !== 0 ? '<button class="pri" id="wSign">✍️ Zbieraj podpisy</button>' : ''}</div><div class="wseg">${seg}</div><div id="wBody"></div>`;
   }
-  $('pm').innerHTML = `<div class="row" style="align-items:center"><div><p class="sm mut" style="margin:0">Podpisy lokatorów przy remontach WLZ. Pracownicy zbierają je na telefonie firmowym (sam PIN). Szef – przyciskiem „✍️ Zbieraj podpisy” przy budynku.</p></div><div style="flex:0 0 auto;display:flex;gap:8px;flex-wrap:wrap"><button id="wImp">⇪ Import z „WLZ podpisy”</button><button class="pri" id="wNew">+ Nowy budynek</button><input type="file" id="wImpF" accept=".json,application/json" hidden></div></div>
+  $('pm').innerHTML = `<div class="row" style="align-items:center;flex-wrap:wrap"><div><p class="sm mut" style="margin:0">Podpisy lokatorów przy remontach WLZ. Pracownicy zbierają je na telefonie firmowym (sam PIN). Szef – przyciskiem „✍️ Zbieraj podpisy” przy budynku.</p></div><div style="flex:1 1 100%;display:flex;gap:8px;flex-wrap:wrap"><button id="wImp" style="flex:1">⇪ Import z „WLZ podpisy”</button><button class="pri" id="wNew" style="flex:1">+ Nowy budynek</button><input type="file" id="wImpF" accept=".json,application/json" hidden></div></div>
     ${buds.length ? `<div class="wcards">${buds.map(card).join('')}</div>` : '<p class="mut">Brak budynków. Dodaj pierwszy przyciskiem „+ Nowy budynek”.</p>'}${body}`;
   $('wNew').onclick = () => { wlzSel = ''; wlzView = 'ust'; wlzEdit(null); };
   $('wImp').onclick = () => $('wImpF').click();
