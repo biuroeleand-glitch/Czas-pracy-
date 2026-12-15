@@ -335,7 +335,7 @@ function wlzList(emp, b, filter) {
     <div class="card"><div style="display:flex;align-items:flex-end;gap:12px"><div style="font-size:28px;font-weight:800">${signed}<span class="mut" style="font-size:18px">/${flats.length}</span></div><div class="sm mut">podpisanych${part ? ` · <span style="color:var(--y)">${part} bez podpisu</span>` : ''}</div><b style="margin-left:auto">${flats.length ? Math.round(signed / flats.length * 100) : 0}%</b></div><div class="wbar" style="margin-top:8px"><i style="width:${flats.length ? signed / flats.length * 100 : 0}%"></i></div></div>
     ${groups.map(g => { const a = g.a.filter(ok); if (!a.length) return ''; return `${g.kl || groups.length > 1 ? `<div class="wkl">${g.kl ? 'Klatka ' + esc(g.kl) : 'Mieszkania'}</div>` : ''}<div class="wgrid">${a.map(f => { const s2 = st(f), r = wlzRow(b.id, f.n);
       return `<button class="wapt ${s2}${r && r.note ? ' note' : ''}" data-flat="${esc(f.n)}"><b>${esc(f.n)}</b><span>${WLZ_ST[s2][1]}</span>${todaySet.has(f.n) && s2 !== 'signed' ? '<em>dziś</em>' : ''}</button>`; }).join('')}</div>`; }).join('') || '<p class="mut">Brak mieszkań dla tego filtra.</p>'}`);
-  $('wBack').onclick = () => (conf.wlz.bud.length > 1 ? wlzStart(emp) : empMenu(emp));
+  $('wBack').onclick = () => (emp.boss ? bossBack() : conf.wlz.bud.length > 1 ? wlzStart(emp) : empMenu(emp));
   $('mod').querySelectorAll('[data-fl]').forEach(x => x.onclick = () => wlzList(emp, b, x.dataset.fl));
   $('mod').querySelectorAll('[data-flat]').forEach(x => x.onclick = () => wlzFlat(emp, b, x.dataset.flat, filter));
 }
@@ -351,7 +351,10 @@ function wlzFlat(emp, b, flat, filter) {
     if (!hasAny && !r) return;
     const st = d.sig ? 'ok' : d.na ? 'brak' : 'bez';
     const row = { id: uid(), kind: 'wlz', rowId: b.id + '_' + flat, bud: b.id, flat, status: st, vals: JSON.stringify(d.v), sig: d.sig ? JSON.stringify(d.sig) : '', signer: d.signer, who: emp.id, ts: Date.now(), note: d.note, na: d.na, doneAt: d.doneAt || '', contact: JSON.stringify(d.contact) };
-    queue.push(row); store.set('queue', queue);
+    if (emp.boss) { const srv = Object.assign({}, row, { id: row.rowId }); delete srv.kind; delete srv.rowId;
+      adminSave('wlz_rows', srv).then(() => toast('Zapisano w arkuszu')).catch(() => { queue.push(row); store.set('queue', queue); sync(); toast('Brak sieci – zapisze się później'); }); }
+    else queue.push(row);
+    store.set('queue', queue);
     const loc = Object.assign({}, row, { id: row.rowId }); const k = conf.wlz.rows.findIndex(x => x.id === row.rowId); if (k >= 0) conf.wlz.rows[k] = loc; else conf.wlz.rows.push(loc);
     store.set('conf', conf); dirty = false; status_(); sync(); };
   const markMiss = () => { const keys = new Set(wlzMissing(d, b).map(x => x.k)); $('mod').querySelectorAll('[data-req]').forEach(el => el.classList.toggle('miss', keys.has(el.dataset.req))); };
@@ -382,7 +385,8 @@ function wlzFlat(emp, b, flat, filter) {
       <div class="card"><div style="display:flex;align-items:center;gap:10px"><div id="wWhen" class="sm mut" style="flex:1"></div><button id="wChg" style="min-height:38px;padding:4px 12px">Zmień</button></div>
         <div id="wWhenEd" hidden style="margin-top:8px"><div class="row"><input type="datetime-local" id="wWhenIn"><button class="pri" id="wWhenOk" style="flex:0 0 auto">OK</button></div></div></div>
       <div style="height:84px"></div>
-      <div class="wbot"><button id="wPrev" ${i <= 0 ? 'disabled' : ''}>‹ ${i > 0 ? esc(flats[i - 1].n) : ''}</button><button class="pri" id="wDone" style="flex:2">Zapisz i wróć do listy</button><button id="wNext" ${i >= flats.length - 1 ? 'disabled' : ''}>${i < flats.length - 1 ? esc(flats[i + 1].n) : ''} ›</button></div>`);
+      <div style="height:100px"></div>
+      <div class="wbot"><button id="wPrev" ${i <= 0 ? 'disabled' : ''}>‹ ${i > 0 ? esc(flats[i - 1].n) : ''}</button><button class="pri" id="wDone" style="flex:2">✓ Zapisz i wróć</button><button id="wNext" ${i >= flats.length - 1 ? 'disabled' : ''}>${i < flats.length - 1 ? esc(flats[i + 1].n) : ''} ›</button></div>`);
     when(); sigPreview($('wPad'), d.sig); if (showMiss) markMiss();
     const M = $('mod');
     M.querySelectorAll('[data-yn]').forEach(x => x.onclick = () => { const k = x.dataset.yn, val = x.dataset.val === '1' ? true : x.dataset.val === '0' ? false : 'ist'; d.v[k] = d.v[k] === val ? null : val;
@@ -603,21 +607,24 @@ function empCalHtml(leaves, ym) {
     <div class="ecalg"><em>pn</em><em>wt</em><em>śr</em><em>cz</em><em>pt</em><em>sb</em><em>nd</em>${cells.join('')}</div>
     <div class="ecall">${used.map(t => `<span><i style="background:${LV_COL[t] || '#d6d0c4'}"></i>${esc(C.LEAVE[t] ? C.LEAVE[t].n : t)}</span>`).join('')}<span><i class="p"></i>czeka na akceptację</span><span><i style="background:#fde8e8;border:1px solid var(--r)"></i>święto</span></div></div>`;
 }
+const yrShift = (ym, d) => { const y = Number(ym.slice(0, 4)) + d, now = C.ymd(new Date()).slice(0, 7); return y === Number(now.slice(0, 4)) ? now : y + '-01'; };
 const calShift = (ym, d) => { const [y, m] = ym.split('-').map(Number), x = new Date(y, m - 1 + d, 1); return x.getFullYear() + '-' + C.pad(x.getMonth() + 1); };
 let balMon = '';
 function showBalance(emp, keep) {
-  const p = confEmp(emp), Y = new Date().getFullYear(), today = C.ymd(new Date());
+  const today = C.ymd(new Date());
+  if (!keep) balMon = today.slice(0, 7);
+  const p = confEmp(emp), Y = Number(balMon.slice(0, 4));
   const all = myLeaves(emp), led = C.leaveLedger(p, all, Y)[Y], sp = C.usedSplit(p, all, Y, today);
   const mine = all.filter(l => l.emp === emp.id && (String(l.to) >= today || l.status)).sort((a, b) => a.from < b.from ? -1 : 1).slice(-12);
-  if (!keep) balMon = today.slice(0, 7);
-  modal(`<p class="mut">${esc(p.name)}</p><h2>Mój urlop ${Y}</h2>
+  modal(`<p class="mut">${esc(p.name)}</p><h2>Mój urlop</h2><div style="display:flex;align-items:center;gap:8px;margin:4px 0 10px"><button data-yr="-1" aria-label="Poprzedni rok" style="min-height:40px;width:44px;padding:0;font-size:22px">‹</button><b style="flex:1;text-align:center;font-size:20px">Rok ${Y}</b><button data-yr="1" aria-label="Następny rok" style="min-height:40px;width:44px;padding:0;font-size:22px">›</button></div>
     <div class="kpis"><div class="kpi"><b>${led.left}</b><span>zostało dni</span></div><div class="kpi"><b>${sp.plan}</b><span>zaplanowane</span></div><div class="kpi"><b>${sp.done}</b><span>wykorzystane</span></div><div class="kpi"><b>${led.naz} / 4</b><span>na żądanie</span></div></div>
-    <p class="sm mut">Przysługuje ${led.entitled} dni${led.carryIn ? ' + ' + led.carryIn + ' zaległego z poprzednich lat (do wykorzystania do 30 września)' : ''}.</p>
+    <p class="sm mut">Przysługuje ${led.entitled} dni${led.carryIn ? ' + ' + led.carryIn + ' zaległego z poprzednich lat (do wykorzystania do 30 września)' : ''}.${led.leftOld > 0 ? ' Z zaległego zostało ' + led.leftOld + '.' : ''}</p>
     ${empCalHtml(all.filter(l => l.emp === emp.id), balMon)}
     <h3>Moje urlopy i wnioski</h3>
     ${mine.length ? mine.map(l => `<div class="card" style="margin:6px 0"><b>${dmy(l.from)}${l.to !== l.from ? ' – ' + dmy(l.to) : ''}</b> · ${esc(C.LEAVE[l.type] ? C.LEAVE[l.type].n : l.type)} (${esc(l.days)} dni) ${stTag(l)}${l.reply ? `<div class="sm">Szef: ${esc(l.reply)}</div>` : ''}</div>`).join('') : '<p class="mut">Brak zaplanowanych urlopów.</p>'}
     <div class="big"><button class="pri" data-b="req">Złóż wniosek o urlop</button><button data-b="x" style="min-height:52px;font-size:17px;font-weight:400">Zamknij</button></div>`);
-  $('mod').onclick = e => { const c = e.target.closest('button[data-cal]'); if (c) { balMon = calShift(balMon, Number(c.dataset.cal)); clearTimeout(modTimer); return showBalance(emp, true); }
+  $('mod').onclick = e => { const yb = e.target.closest('button[data-yr]'); if (yb) { balMon = yrShift(balMon, Number(yb.dataset.yr)); clearTimeout(modTimer); return showBalance(emp, true); }
+    const c = e.target.closest('button[data-cal]'); if (c) { balMon = calShift(balMon, Number(c.dataset.cal)); clearTimeout(modTimer); return showBalance(emp, true); }
     const b = e.target.closest('button[data-b]'); if (!b) return; if (b.dataset.b === 'req') requestFlow(emp); else closeMod(); };
 }
 function requestFlow(emp) {
@@ -798,7 +805,11 @@ function renderTabs() {
 const ini = n => String(n).split(/\s+/).map(w => /^\d+$/.test(w) ? w : w[0]).join('').toUpperCase();
 const AVC = ['#7d6644', '#4f7a5a', '#4a6b8a', '#8a5a4a', '#6b5a8a', '#5a7f80'];
 const av = n => { const t = String(n || '?').trim(), h = [...t].reduce((a, c) => a + c.charCodeAt(0), 0); const i = t.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase(); return `<span class="av" style="background:${AVC[h % AVC.length]}">${esc(i || '?')}</span>`; };
-const empName = id => (D.pracownicy.find(p => p.id === id) || {}).name || '?';
+const empName = id => id === 'szef' ? 'Szef' : (D.pracownicy.find(p => p.id === id) || {}).name || '?';
+const adminSave = (t, r) => save(t, r);
+const BOSS = { id: 'szef', name: 'Szef', boss: 1 };
+function bossBack() { closeMod(); rWlz(); }
+function bossWlz(b) { conf.wlz = { bud: D.wlz_bud.filter(x => Number(x.active) !== 0), rows: D.wlz_rows.map(r => Object.assign({}, r)), plan: D.wlz_plan }; wlzList(BOSS, b, 'all'); }
 const siteName = id => id ? ((D.budowy.find(b => b.id === id) || {}).name || '?') : '—';
 const sitesById = () => Object.fromEntries(D.budowy.map(b => [b.id, b]));
 const activeEmps = () => D.pracownicy.filter(p => Number(p.active) !== 0);
@@ -1084,6 +1095,57 @@ function rWiecej() {
 
 /* ---- Panel: Podpisy WLZ ---- */
 let wlzSel = '', wlzView = 'lista', wlzPrDate = true;
+
+/* ---- import z narzędzia „WLZ podpisy” (plik .json z przycisku „Eksport do Czas pracy”) ---- */
+function wlzWho(inst) {
+  const t = String(inst || '').trim().toLowerCase(); if (!t) return '';
+  if (t.startsWith('mat')) return 'szef';
+  const p = D.pracownicy.find(x => String(x.name || '').toLowerCase().slice(0, 3) === t.slice(0, 3));
+  return p ? p.id : '';
+}
+function wlzFromExport(x) {
+  if (!x || x.kind !== 'wlz-podpisy-export' || !x.z || !x.z.id) throw new Error('To nie jest plik eksportu z „WLZ podpisy”.');
+  const z = x.z, items = z.items || [], key = {};
+  items.forEach((it, i) => key[it.k] = 'c' + i);
+  const bud = { id: String(z.id), name: String(z.name || '').replace(/^ul\.\s*/i, ''), site: '', addr: z.adres2 || '', coop: z.inwestor || '', flats: z.aptsText || '',
+    cols: items.map(it => it.label + (it.t === 'dzw' ? ' (dzwonek)' : it.t === 'txt' ? ' (nr)' : '')).join('\n'), active: z.closed ? 0 : 1, created: Date.parse(z.createdAt) || Date.now() };
+  const nm = q => String(q || '').toLowerCase().replace(/^ul\.\s*/, '').replace(/\s+/g, ' ').trim();
+  const same = D.wlz_bud.find(b => b.id !== bud.id && nm(b.name) === nm(bud.name) && !D.wlz_rows.some(r => r.bud === b.id));
+  if (same && !D.wlz_bud.some(b => b.id === bud.id)) bud.id = same.id; // ręcznie założony, pusty budynek o tej nazwie – import do niego
+  const old = D.wlz_bud.find(b => b.id === bud.id); if (old) { bud.site = old.site || ''; if (old.name) bud.name = old.name; }
+  const wp = x.wp || {}, tm = x.tm || {}, rows = [], plan = {};
+  let skip = 0;
+  Object.keys(Object.assign({}, wp, tm)).forEach(apt => {
+    const w = wp[apt], t = tm[apt] || {};
+    if (t.at) { const dt = new Date(t.at), date = C.ymd(dt), time = C.pad(dt.getHours()) + ':' + C.pad(dt.getMinutes()), k = date + ' ' + time;
+      (plan[k] = plan[k] || { id: 'wp_' + bud.id + '_' + date.replace(/-/g, '') + time.replace(':', ''), bud: bud.id, date, time, flats: [], note: '' }).flats.push(apt); }
+    const na = t.noAccess && !t.at ? (t.note || WLZ_NA[0]) : '';
+    if (!w && !na) return;
+    const v = {}; Object.entries((w && w.v) || {}).forEach(([k, val]) => { if (key[k]) v[key[k]] = val; });
+    const sig = w && w.sig && w.sig.s && w.sig.s.length ? w.sig : null;
+    const row = { id: bud.id + '_' + apt, bud: bud.id, flat: String(apt), status: sig ? 'ok' : na ? 'brak' : 'bez', vals: JSON.stringify(v), sig: sig ? JSON.stringify(sig) : '', signer: (w && w.signer) || '',
+      who: wlzWho(w && w.inst), ts: Date.parse((w && w.updatedAt) || t.updatedAt) || Date.now(), note: (w && w.note) || '', na, doneAt: w && w.doneAt ? Date.parse(w.doneAt) || '' : '', contact: '{}' };
+    const ex = D.wlz_rows.find(r => r.id === row.id);
+    if (ex && Number(ex.ts) > row.ts) { skip++; return; } // w nowym narzędziu jest nowszy wpis – zostawiamy
+    rows.push(row);
+  });
+  return { bud, rows, plan: Object.values(plan).map(p => Object.assign(p, { flats: p.flats.sort((a, b) => a - b).join(', ') })), skip };
+}
+async function wlzImportFile(file) {
+  let x; try { x = JSON.parse(await file.text()); } catch (e) { return toast('Nie mogę odczytać pliku'); }
+  let r; try { r = wlzFromExport(x); } catch (e) { return toast(e.message); }
+  const signed = r.rows.filter(q => q.sig).length;
+  if (!confirm(`Import: ${r.bud.name}\n${r.rows.length} mieszkań (podpisanych ${signed})${r.plan.length ? ', terminów w harmonogramie: ' + r.plan.length : ''}${r.skip ? '\nPominięte (nowsze w tym narzędziu): ' + r.skip : ''}\n\nTe same mieszkania zostaną nadpisane, nic się nie zdubluje. Importować?`)) return;
+  toast('Importuję…', 60000);
+  try {
+    for (let i = 0; i < r.rows.length || i === 0; i += 40)
+      await api({ action: 'wlz_import', admin: adminPw, bud: i === 0 ? r.bud : null, plan: i === 0 ? r.plan : [], rows: r.rows.slice(i, i + 40) });
+  } catch (e) { return toast('Import przerwany – spróbuj ponownie (nic się nie zdubluje)'); }
+  const bi = D.wlz_bud.findIndex(b => b.id === r.bud.id); if (bi >= 0) D.wlz_bud[bi] = r.bud; else D.wlz_bud.push(r.bud);
+  r.rows.forEach(q => { const k = D.wlz_rows.findIndex(o => o.id === q.id); if (k >= 0) D.wlz_rows[k] = q; else D.wlz_rows.push(q); });
+  r.plan.forEach(q => { const k = D.wlz_plan.findIndex(o => o.id === q.id); if (k >= 0) D.wlz_plan[k] = q; else D.wlz_plan.push(q); });
+  wlzSel = r.bud.id; wlzView = 'lista'; rWlz(); toast(`Zaimportowano ${r.rows.length} mieszkań – ${r.bud.name}`);
+}
 function rWlz() {
   const buds = D.wlz_bud.slice().sort((a, b) => (Number(b.active) !== 0) - (Number(a.active) !== 0) || String(b.created || '').localeCompare(String(a.created || '')));
   if (wlzSel && !buds.find(b => b.id === wlzSel)) wlzSel = '';
@@ -1096,14 +1158,17 @@ function rWlz() {
   let body = '';
   if (b) {
     const seg = [['lista', 'Mieszkania'], ['plan', 'Harmonogram'], ['druk', 'Tabela do druku'], ['ust', 'Ustawienia']].map(([k, n]) => `<button data-wv="${k}" class="${wlzView === k ? 'on' : ''}">${n}</button>`).join('');
-    body = `<h3>${esc(b.name)}</h3><div class="wseg">${seg}</div><div id="wBody"></div>`;
+    body = `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h3 style="margin:0;flex:1">${esc(b.name)}</h3>${Number(b.active) !== 0 ? '<button class="pri" id="wSign">✍️ Zbieraj podpisy</button>' : ''}</div><div class="wseg">${seg}</div><div id="wBody"></div>`;
   }
-  $('pm').innerHTML = `<div class="row" style="align-items:center"><div><p class="sm mut" style="margin:0">Podpisy lokatorów przy remontach WLZ. Pracownicy zbierają je na telefonie firmowym (sam PIN), instalator zapisuje się sam.</p></div><div style="flex:0 0 auto"><button class="pri" id="wNew">+ Nowy budynek</button></div></div>
+  $('pm').innerHTML = `<div class="row" style="align-items:center"><div><p class="sm mut" style="margin:0">Podpisy lokatorów przy remontach WLZ. Pracownicy zbierają je na telefonie firmowym (sam PIN). Szef – przyciskiem „✍️ Zbieraj podpisy” przy budynku.</p></div><div style="flex:0 0 auto;display:flex;gap:8px;flex-wrap:wrap"><button id="wImp">⇪ Import z „WLZ podpisy”</button><button class="pri" id="wNew">+ Nowy budynek</button><input type="file" id="wImpF" accept=".json,application/json" hidden></div></div>
     ${buds.length ? `<div class="wcards">${buds.map(card).join('')}</div>` : '<p class="mut">Brak budynków. Dodaj pierwszy przyciskiem „+ Nowy budynek”.</p>'}${body}`;
   $('wNew').onclick = () => { wlzSel = ''; wlzView = 'ust'; wlzEdit(null); };
+  $('wImp').onclick = () => $('wImpF').click();
+  $('wImpF').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) wlzImportFile(f); };
   $('pm').querySelectorAll('[data-wb]').forEach(x => x.onclick = () => { wlzSel = x.dataset.wb; rWlz(); });
   $('pm').querySelectorAll('[data-wv]').forEach(x => x.onclick = () => { wlzView = x.dataset.wv; rWlz(); });
   if (!b) return;
+  if ($('wSign')) $('wSign').onclick = () => bossWlz(b);
   if (wlzView === 'ust') return wlzEdit(b);
   if (wlzView === 'plan') return wlzPlanView(b);
   if (wlzView === 'druk') return wlzPrintView(b);
@@ -2339,7 +2404,7 @@ function portalShow(j) {
         const live = C.ymd(new Date(y, m - 1, r.d)) === today && actNow;
         return `<div class="erow eday"><div class="edn${red ? ' red' : ''}"><b>${r.d}</b><span>${DN[r.dow]}</span></div><div style="flex:1">${live ? `<span class="tchp g">🕐 ${hm(actNow.in.ts)} – trwa</span>${actNow.site && sites[actNow.site] ? `<div class="sm mut">${esc(sites[actNow.site].name)}</div>` : ''}` : r.hours ? `<span class="tchp g">🕐 ${hmF(r.hours)}</span> <span class="sm mut">${r.first ? hm(r.first) : ''}–${r.last ? hm(r.last) : ''}</span>${r.sites.length ? `<div class="sm mut">${esc(r.sites.join(', '))}</div>` : ''}` : r.leave ? `<span class="tag y">${esc(C.LEAVE[r.leave.type] ? C.LEAVE[r.leave.type].n : r.leave.type)}</span>` : r.hol ? `<span class="sm" style="color:var(--r)">${esc(r.hol)}</span>` : '<span class="mut">Brak obecności</span>'}</div></div>`; }).join('')}</div>`;
   } else if (eTab === 'url') {
-    const led = C.leaveLedger(p, j.urlopy, Y)[Y];
+    const Y = Number(eCalMon.slice(0, 4)), led = C.leaveLedger(p, j.urlopy, Y)[Y];
     const tiles = [`<div class="ecard etile"><b>Wypoczynkowy</b><span class="sm mut">Pozostało</span><div><big>${led.left}</big> <span class="sm mut">z ${led.entitled + led.carryIn} dni</span></div><i style="--w:${Math.max(0, Math.min(100, (led.entitled + led.carryIn) ? led.left / (led.entitled + led.carryIn) * 100 : 0))}%"></i></div>`,
       `<div class="ecard etile"><b>Na żądanie</b><span class="sm mut">Pozostało</span><div><big>${Math.max(0, 4 - led.naz)}</big> <span class="sm mut">z 4 dni</span></div><i style="--w:${(4 - led.naz) / 4 * 100}%"></i></div>`]
       .concat(customTypes().filter(t => Number(t.lim) > 0).map(t => { const u = C.typeUsed(p, j.urlopy, t.id, Y), l = Number(t.lim); return `<div class="ecard etile"><b>${esc(t.n)}</b><span class="sm mut">Pozostało</span><div><big>${Math.max(0, l - u)}</big> <span class="sm mut">z ${l} ${l === 1 ? 'dnia' : 'dni'}</span></div><i style="--w:${Math.max(0, (l - u) / l * 100)}%"></i></div>`; }))
@@ -2349,6 +2414,8 @@ function portalShow(j) {
     const item = l => `<div class="erow"><div style="flex:1"><b>${dmy(l.from)}${l.to !== l.from ? ' – ' + dmy(l.to) : ''}</b><div class="sm" style="color:var(--b)">${esc(C.LEAVE[l.type] ? C.LEAVE[l.type].n : l.type)}${l.days ? ' · ' + esc(l.days) + (Number(l.days) === 1 ? ' dzień' : ' dni') : ''}</div>${l.reply ? `<div class="sm">Szef: ${esc(l.reply)}</div>` : ''}</div>${st(l)}</div>`;
     const up = mine.filter(l => String(l.to) >= today), past = mine.filter(l => String(l.to) < today).reverse().slice(0, 30);
     body = `<div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0">Urlopy</h2><button class="pri" id="eReq">+ Dodaj wniosek</button></div>
+      <div style="display:flex;align-items:center;gap:8px;margin:4px 0 10px"><button data-yr="-1" aria-label="Poprzedni rok" style="min-height:40px;width:44px;padding:0;font-size:22px">‹</button><b style="flex:1;text-align:center;font-size:20px">Rok ${Y}</b><button data-yr="1" aria-label="Następny rok" style="min-height:40px;width:44px;padding:0;font-size:22px">›</button></div>
+      ${led.carryIn ? `<p class="sm mut" style="margin:0 0 8px">W tym ${led.carryIn} dni zaległego z poprzedniego roku (do 30 września)${led.leftOld > 0 ? ', zostało z niego ' + led.leftOld : ''}.</p>` : ''}
       <div class="etiles4">${tiles.join('')}</div>
       <div class="ecard">${empCalHtml(j.urlopy, eCalMon)}</div>
       <h3>Nadchodzące</h3><div class="ecard elist">${up.length ? up.map(item).join('') : '<p class="mut" style="margin:0">Brak zaplanowanych urlopów.</p>'}</div>
@@ -2368,6 +2435,7 @@ function portalShow(j) {
   if ($('eOut')) $('eOut').onclick = () => { clearInterval(eTimer); store.set('emp_login', null); E = null; eTab = 'pulpit'; portalStart(); };
   if ($('eReq')) $('eReq').onclick = portalRequest;
   $('emp').querySelectorAll('[data-cal]').forEach(b => b.onclick = () => { eCalMon = calShift(eCalMon, Number(b.dataset.cal)); portalShow(E.data); });
+  $('emp').querySelectorAll('[data-yr]').forEach(b => b.onclick = () => { eCalMon = yrShift(eCalMon, Number(b.dataset.yr)); portalShow(E.data); });
   if ($('eMp')) $('eMp').onclick = () => { const [y, m] = eMon.split('-').map(Number), d = new Date(y, m - 2, 1); eMon = d.getFullYear() + '-' + C.pad(d.getMonth() + 1); portalShow(E.data); };
   if ($('eMn') && !$('eMn').disabled) $('eMn').onclick = () => { const [y, m] = eMon.split('-').map(Number), d = new Date(y, m, 1); eMon = d.getFullYear() + '-' + C.pad(d.getMonth() + 1); portalShow(E.data); };
 }
