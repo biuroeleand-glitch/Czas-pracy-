@@ -413,10 +413,10 @@ function wlzFlat(emp, b, flat, filter) {
         <label class="sm mut">Uwaga (opcjonalnie)</label><input id="naN" placeholder="np. dzwonić wieczorem"><button class="pri" id="naOk" style="width:100%;margin-top:12px">Zapisz i wróć do listy</button><button id="naX" style="width:100%;margin-top:8px">Anuluj</button></div>`;
       document.body.appendChild(sh); sh.querySelector('#naX').onclick = () => sh.remove();
       sh.querySelector('#naOk').onclick = () => { const rr = (sh.querySelector('input[name="naR"]:checked') || {}).value || WLZ_NA[0], nn = sh.querySelector('#naN').value.trim();
-        d.na = rr + (nn ? ' · ' + nn : '') + ' · ' + new Date().toLocaleString('pl-PL', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); dirty = true; sh.remove(); save(); toast('M ' + flat + ': do ustalenia nowego terminu'); wlzList(emp, b, filter); }; };
+        d.na = rr + (nn ? ' · ' + nn : '') + ' · ' + new Date().toLocaleString('pl-PL', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); dirty = true; sh.remove(); save(); toast('M ' + flat + ': do ustalenia nowego terminu'); wlzOut(emp, b, filter); }; };
     if ($('wNaX')) $('wNaX').onclick = () => { d.na = ''; dirty = true; draw(); };
-    $('wBack').onclick = () => leave(() => wlzList(emp, b, filter));
-    $('wDone').onclick = () => leave(() => { toast('Zapisano – M ' + flat); wlzList(emp, b, filter); });
+    $('wBack').onclick = () => leave(() => wlzOut(emp, b, filter));
+    $('wDone').onclick = () => leave(() => { toast('Zapisano – M ' + flat); wlzOut(emp, b, filter); });
     $('wPrev').onclick = () => { if (i > 0) leave(() => wlzFlat(emp, b, flats[i - 1].n, filter)); };
     $('wNext').onclick = () => { if (i < flats.length - 1) leave(() => wlzFlat(emp, b, flats[i + 1].n, filter)); };
   };
@@ -809,7 +809,9 @@ const empName = id => id === 'szef' ? 'Szef' : (D.pracownicy.find(p => p.id === 
 const adminSave = (t, r) => save(t, r);
 const BOSS = { id: 'szef', name: 'Szef', boss: 1 };
 function bossBack() { closeMod(); rWlz(); }
-function bossWlz(b) { conf.wlz = { bud: D.wlz_bud.filter(x => Number(x.active) !== 0), rows: D.wlz_rows.map(r => Object.assign({}, r)), plan: D.wlz_plan }; wlzList(BOSS, b, 'all'); }
+function bossFlat(b, n) { bossWlz(b, true); wlzFlat(Object.assign({}, BOSS, { tile: 1 }), b, n, 'all'); }
+function wlzOut(emp, b, filter) { if (emp.tile) bossBack(); else wlzList(emp, b, filter); }
+function bossWlz(b, quiet) { conf.wlz = { bud: D.wlz_bud.filter(x => Number(x.active) !== 0), rows: D.wlz_rows.map(r => Object.assign({}, r)), plan: D.wlz_plan }; if (!quiet) wlzList(BOSS, b, 'all'); }
 const siteName = id => id ? ((D.budowy.find(b => b.id === id) || {}).name || '?') : '—';
 const sitesById = () => Object.fromEntries(D.budowy.map(b => [b.id, b]));
 const activeEmps = () => D.pracownicy.filter(p => Number(p.active) !== 0);
@@ -1144,31 +1146,46 @@ async function wlzImportFile(file) {
   const bi = D.wlz_bud.findIndex(b => b.id === r.bud.id); if (bi >= 0) D.wlz_bud[bi] = r.bud; else D.wlz_bud.push(r.bud);
   r.rows.forEach(q => { const k = D.wlz_rows.findIndex(o => o.id === q.id); if (k >= 0) D.wlz_rows[k] = q; else D.wlz_rows.push(q); });
   r.plan.forEach(q => { const k = D.wlz_plan.findIndex(o => o.id === q.id); if (k >= 0) D.wlz_plan[k] = q; else D.wlz_plan.push(q); });
-  wlzSel = r.bud.id; wlzView = 'lista'; rWlz(); toast(`Zaimportowano ${r.rows.length} mieszkań – ${r.bud.name}`);
+  wlzSel = r.bud.id; wlzOpen = true; wlzView = 'lista'; rWlz(); toast(`Zaimportowano ${r.rows.length} mieszkań – ${r.bud.name}`);
 }
+let wlzOpen = false;
 function rWlz() {
   const buds = D.wlz_bud.slice().sort((a, b) => (Number(b.active) !== 0) - (Number(a.active) !== 0) || String(b.created || '').localeCompare(String(a.created || '')));
-  if (wlzSel && !buds.find(b => b.id === wlzSel)) wlzSel = '';
-  if (!wlzSel && buds.length) wlzSel = buds[0].id;
+  if (wlzSel && !buds.find(b => b.id === wlzSel)) { wlzSel = ''; wlzOpen = false; }
   const row = (b, f) => D.wlz_rows.find(r => r.bud === b && String(r.flat) === String(f));
-  const card = b => { const f = wlzFlats(b), S0 = x => wlzState(row(b.id, x.n), b), ok = f.filter(x => S0(x) === 'signed').length, br = f.filter(x => S0(x) === 'na').length, bz = f.filter(x => S0(x) === 'partial' || S0(x) === 'inc').length;
-    const st = Number(b.active) === 0 ? ['tag g', 'zakończona'] : ok ? ['tag y', 'w trakcie'] : ['tag', 'planowana'];
-    return `<button class="card wcard${b.id === wlzSel ? ' sel' : ''}" data-wb="${esc(b.id)}"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(b.name)}</b><span class="${st[0]}">${st[1]}</span></div><div class="sm mut">${f.length} mieszkań · podpisane ${ok}${br ? ' · brak ' + br : ''}${bz ? ' · bez podpisu ' + bz : ''}</div><div class="wbar" style="margin-top:8px"><i style="width:${f.length ? ok / f.length * 100 : 0}%"></i></div></button>`; };
-  const b = buds.find(x => x.id === wlzSel);
-  let body = '';
-  if (b) {
-    const seg = [['lista', 'Mieszkania'], ['plan', 'Terminy'], ['druk', 'Druk'], ['ust', 'Ustawienia']].map(([k, n]) => `<button data-wv="${k}" class="${wlzView === k ? 'on' : ''}">${n}</button>`).join('');
-    body = `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h3 style="margin:0;flex:1">${esc(b.name)}</h3>${Number(b.active) !== 0 ? '<button class="pri" id="wSign">✍️ Zbieraj podpisy</button>' : ''}</div><div class="wseg">${seg}</div><div id="wBody"></div>`;
+  const stats = b => { const f = wlzFlats(b), S0 = x => wlzState(row(b.id, x.n), b);
+    return { f, ok: f.filter(x => S0(x) === 'signed').length, br: f.filter(x => S0(x) === 'na' || S0(x) === 'inc').length, bz: f.filter(x => S0(x) === 'partial').length }; };
+  const card = b => { const t = stats(b), st = Number(b.active) === 0 ? ['tag g', 'zakończona'] : t.ok ? ['tag y', 'w trakcie'] : ['tag', 'planowana'];
+    return `<button class="card wcard" data-wb="${esc(b.id)}"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(b.name)}</b><span class="${st[0]}">${st[1]}</span></div><div class="sm mut">${t.ok} z ${t.f.length} podpisanych${t.br ? ' · do ustalenia ' + t.br : ''}</div><div class="wbar" style="margin-top:8px"><i style="width:${t.f.length ? t.ok / t.f.length * 100 : 0}%"></i></div></button>`; };
+  const b = wlzOpen ? buds.find(x => x.id === wlzSel) : null;
+  if (!b) {
+    $('pm').innerHTML = `<div style="display:flex;align-items:center;gap:8px;margin:4px 0 10px"><h3 style="margin:0;flex:1">Budynki</h3><button id="wImp" class="sm">⇪ Import</button><button id="wNew" class="sm">+ Budynek</button><input type="file" id="wImpF" accept=".json,application/json" hidden></div>
+      ${buds.length ? `<div class="wcards" style="margin-top:0">${buds.map(card).join('')}</div>` : '<div class="card"><b>Dodaj pierwszy budynek</b><p class="sm mut">Pracownicy zbierają podpisy na telefonie firmowym (sam PIN), Ty – w budynku przyciskiem „Zbieraj podpisy”.</p></div>'}`;
+    $('wNew').onclick = () => { wlzSel = ''; wlzOpen = true; wlzView = 'ust'; $('pm').innerHTML = '<div id="wBody"></div>'; wlzEdit(null); };
+    $('wImp').onclick = () => $('wImpF').click();
+    $('wImpF').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) wlzImportFile(f); };
+    $('pm').querySelectorAll('[data-wb]').forEach(x => x.onclick = () => { wlzSel = x.dataset.wb; wlzOpen = true; wlzView = 'lista'; rWlz(); });
+    return;
   }
-  $('pm').innerHTML = `<div class="row" style="align-items:center;flex-wrap:wrap"><div><p class="sm mut" style="margin:0">Podpisy lokatorów przy remontach WLZ. Pracownicy zbierają je na telefonie firmowym (sam PIN). Szef – przyciskiem „✍️ Zbieraj podpisy” przy budynku.</p></div><div style="flex:1 1 100%;display:flex;gap:8px;flex-wrap:wrap"><button id="wImp" style="flex:1">⇪ Import z „WLZ podpisy”</button><button class="pri" id="wNew" style="flex:1">+ Nowy budynek</button><input type="file" id="wImpF" accept=".json,application/json" hidden></div></div>
-    ${buds.length ? `<div class="wcards">${buds.map(card).join('')}</div>` : '<p class="mut">Brak budynków. Dodaj pierwszy przyciskiem „+ Nowy budynek”.</p>'}${body}`;
-  $('wNew').onclick = () => { wlzSel = ''; wlzView = 'ust'; wlzEdit(null); };
-  $('wImp').onclick = () => $('wImpF').click();
-  $('wImpF').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) wlzImportFile(f); };
-  $('pm').querySelectorAll('[data-wb]').forEach(x => x.onclick = () => { wlzSel = x.dataset.wb; rWlz(); });
+  const t = stats(b), act = Number(b.active) !== 0;
+  const subs = [['lista', 'Mieszkania'], ['plan', 'Terminy'], ['tab', 'Tabela'], ['druk', 'Druk'], ['ust', 'Ustawienia']];
+  const head = `<div style="display:flex;align-items:center;gap:10px;margin:4px 0 12px"><button id="wUp" aria-label="Wróć do listy budynków" style="flex:0 0 48px;font-size:20px">←</button><div style="flex:1;min-width:0"><h3 style="margin:0">${esc(b.name)}</h3><div class="sm mut">${esc(b.addr || b.coop || '')}</div></div></div>`;
+  let top = '';
+  if (wlzView === 'lista') {
+    const today = new Set(); D.wlz_plan.filter(x => x.bud === b.id && x.date === C.ymd(new Date())).forEach(x => wlzFlats({ flats: x.flats }).forEach(f => today.add(f.n)));
+    const planned = new Set(); D.wlz_plan.filter(x => x.bud === b.id && x.date >= C.ymd(new Date())).forEach(x => wlzFlats({ flats: x.flats }).forEach(f => planned.add(f.n)));
+    top = `<div class="wkpi"><div><span>Podpisane</span><b>${t.ok} / ${t.f.length}</b></div><div><span>Do ustalenia</span><b style="${t.br ? 'color:var(--r)' : ''}">${t.br}</b></div></div>
+      ${act ? '<button class="pri" id="wSign" style="width:100%;min-height:52px;font-size:17px;margin-bottom:12px">✍️ Zbieraj podpisy</button>' : ''}
+      <div class="wgrid wpgrid">${t.f.map(f => { const r = row(b.id, f.n), s2 = wlzState(r, b); return `<button class="wapt ${s2}${planned.has(f.n) && (s2 === 'empty' || s2 === 'partial') ? ' plan' : ''}${r && r.note ? ' note' : ''}" data-pf="${esc(f.n)}"><b>${esc(f.n)}</b>${today.has(f.n) && s2 !== 'signed' ? '<em>dziś</em>' : ''}</button>`; }).join('')}</div>
+      <div class="ecall" style="margin:8px 0 12px"><span><i style="background:#dceee1;border:1px solid #2f7d4f"></i>podpisane</span><span><i style="background:#f1e6cf;border:1px solid #8a5a0b"></i>bez podpisu</span><span><i style="background:#fff;border:2px solid var(--r)"></i>do ustalenia</span><span><i style="background:#fff;border:2px dashed #b4630f"></i>ma termin</span></div>
+      <div class="wsub">${subs.slice(1).map(([k, n]) => `<button data-wv="${k}">${n}</button>`).join('')}</div>`;
+  } else top = `<div style="display:flex;align-items:center;gap:10px;margin:0 0 10px"><button data-wv="lista" class="sm">← Mieszkania</button><b style="font-size:17px">${esc((subs.find(x => x[0] === wlzView) || [])[1] || '')}</b></div>`;
+  $('pm').innerHTML = head + top + '<div id="wBody"></div>';
+  $('wUp').onclick = () => { wlzOpen = false; rWlz(); };
   $('pm').querySelectorAll('[data-wv]').forEach(x => x.onclick = () => { wlzView = x.dataset.wv; rWlz(); });
-  if (!b) return;
   if ($('wSign')) $('wSign').onclick = () => bossWlz(b);
+  $('pm').querySelectorAll('[data-pf]').forEach(x => x.onclick = () => { if (!act) return toast('Budynek zakończony – włącz „Aktywny” w Ustawieniach'); bossFlat(b, x.dataset.pf); });
+  if (wlzView === 'lista') return;
   if (wlzView === 'ust') return wlzEdit(b);
   if (wlzView === 'plan') return wlzPlanView(b);
   if (wlzView === 'druk') return wlzPrintView(b);
