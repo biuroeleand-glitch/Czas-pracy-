@@ -376,7 +376,7 @@ function wlzFlat(emp, b, flat, filter) {
       ${cols.map(it => { const v = d.v[it.id];
         if (it.t === 'dzw') return `<div class="witem dzw" data-req="${it.id}"><div class="lab">${esc(it.n)}<small>sprawdzić przed rozpoczęciem prac</small></div><div class="wseg">${WLZ_DZW.map(([val, lab, cls]) => `<button class="${cls}${v === val ? ' on' : ''}" data-dz="${it.id}" data-val="${val}">${lab}</button>`).join('')}</div></div>`;
         if (it.t === 'txt') return `<div class="witem"><div class="lab">${esc(it.n)}</div><input data-tx="${it.id}" value="${esc(v || '')}" placeholder="—" inputmode="numeric"></div>`;
-        return `<div class="witem" data-req="${it.id}"><div class="lab">${esc(it.n)}</div><div class="wseg"><button class="yes${v === true ? ' on' : ''}" data-yn="${it.id}" data-val="1">TAK</button><button class="no${v === false ? ' on' : ''}" data-yn="${it.id}" data-val="0">NIE</button><button class="ist${v === 'ist' ? ' on' : ''}" data-yn="${it.id}" data-val="ist">ISTN.</button></div></div>`; }).join('')}
+        return `<div class="witem" data-req="${it.id}"><div class="lab">${esc(it.n)}</div><div class="wseg"><button class="yes${v === true ? ' on' : ''}" data-yn="${it.id}" data-val="1">TAK</button>${v === false ? `<button class="no on" data-yn="${it.id}" data-val="0">NIE</button>` : ''}<button class="ist${v === 'ist' ? ' on' : ''}" data-yn="${it.id}" data-val="ist">ISTN.</button></div></div>`; }).join('')}
       <div class="row"><button id="wAll">Wszystko TAK</button><button id="wClrV" style="background:none;border-color:transparent;color:var(--mut)">Wyczyść zaznaczenia</button></div>
       <div class="card"><label class="sm mut">Uwagi</label><input id="wNote" value="${esc(d.note)}" placeholder="np. istniejąca instalacja 3-fazowa"><div class="wq">${WLZ_QN.map(n => `<button data-qn="${esc(n)}">${esc(n)}</button>`).join('')}</div></div>
       <div class="card" data-req="sig"><div style="display:flex;align-items:center"><b style="flex:1">Podpis lokatora</b><button id="wClrSig" style="background:none;border-color:transparent;color:var(--mut)">Wyczyść</button></div>
@@ -1160,7 +1160,7 @@ function rWlz() {
   const b = wlzOpen ? buds.find(x => x.id === wlzSel) : null;
   if (!b) {
     $('pm').innerHTML = `<div style="display:flex;align-items:center;gap:8px;margin:4px 0 10px"><h3 style="margin:0;flex:1">Budynki</h3><button id="wImp" class="sm">⇪ Import</button><button id="wNew" class="sm">+ Budynek</button><input type="file" id="wImpF" accept=".json,application/json" hidden></div>
-      ${buds.length ? `<div class="wcards" style="margin-top:0">${buds.map(card).join('')}</div>` : '<div class="card"><b>Dodaj pierwszy budynek</b><p class="sm mut">Pracownicy zbierają podpisy na telefonie firmowym (sam PIN), Ty – w budynku przyciskiem „Zbieraj podpisy”.</p></div>'}`;
+      ${buds.length ? `<div class="wcards" style="margin-top:0">${buds.map(card).join('')}</div>` : '<div class="card"><b>Dodaj pierwszy budynek</b><p class="sm mut">Pracownicy zbierają podpisy na telefonie firmowym (sam PIN), Ty – w budynku, dotykając kafelka mieszkania.</p></div>'}`;
     $('wNew').onclick = () => { wlzSel = ''; wlzOpen = true; wlzView = 'ust'; $('pm').innerHTML = '<div id="wBody"></div>'; wlzEdit(null); };
     $('wImp').onclick = () => $('wImpF').click();
     $('wImpF').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) wlzImportFile(f); };
@@ -1175,7 +1175,6 @@ function rWlz() {
     const today = new Set(); D.wlz_plan.filter(x => x.bud === b.id && x.date === C.ymd(new Date())).forEach(x => wlzFlats({ flats: x.flats }).forEach(f => today.add(f.n)));
     const planned = new Set(); D.wlz_plan.filter(x => x.bud === b.id && x.date >= C.ymd(new Date())).forEach(x => wlzFlats({ flats: x.flats }).forEach(f => planned.add(f.n)));
     top = `<div class="wkpi"><div><span>Podpisane</span><b>${t.ok} / ${t.f.length}</b></div><div><span>Do ustalenia</span><b style="${t.br ? 'color:var(--r)' : ''}">${t.br}</b></div></div>
-      ${act ? '<button class="pri" id="wSign" style="width:100%;min-height:52px;font-size:17px;margin-bottom:12px">✍️ Zbieraj podpisy</button>' : ''}
       <div class="wgrid wpgrid">${t.f.map(f => { const r = row(b.id, f.n), s2 = wlzState(r, b); return `<button class="wapt ${s2}${planned.has(f.n) && (s2 === 'empty' || s2 === 'partial') ? ' plan' : ''}${r && r.note ? ' note' : ''}" data-pf="${esc(f.n)}"><b>${esc(f.n)}</b>${today.has(f.n) && s2 !== 'signed' ? '<em>dziś</em>' : ''}</button>`; }).join('')}</div>
       <div class="ecall" style="margin:8px 0 12px"><span><i style="background:#dceee1;border:1px solid #2f7d4f"></i>podpisane</span><span><i style="background:#f1e6cf;border:1px solid #8a5a0b"></i>bez podpisu</span><span><i style="background:#fff;border:2px solid var(--r)"></i>do ustalenia</span><span><i style="background:#fff;border:2px dashed #b4630f"></i>ma termin</span></div>
       <div class="wsub">${subs.slice(1).map(([k, n]) => `<button data-wv="${k}">${n}</button>`).join('')}</div>`;
